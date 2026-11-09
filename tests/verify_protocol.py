@@ -185,6 +185,8 @@ async def entity_checks() -> None:
     check("SWING_HORIZONTAL_MODE advertised",
           bool(ent.supported_features & ClimateEntityFeature.SWING_HORIZONTAL_MODE))
     check("default left/right airflow is area_auto", ent.swing_horizontal_mode == "area_auto")
+    check("i-see on (default): all nine left/right values listed",
+          len(ent.swing_horizontal_modes) == 9, str(ent.swing_horizontal_modes))
     f = ent._current_code()
     check("default frame: AREA AUTO, WIDE_VANE NONE", f[13] & 0xC0 == 0x80 and f[8] & 0xF0 == 0)
 
@@ -201,13 +203,19 @@ async def entity_checks() -> None:
     check("i-see off: frame has ISEE 0, AREA OFF, WIDE_VANE SWING",
           sent[-1][6] & 0x40 == 0 and sent[-1][13] & 0xC0 == 0 and sent[-1][8] & 0xF0 == 0xC0,
           sent[-1].hex(" "))
+    check("i-see off: the list has no AREA choice",
+          not {"area_auto", "area_left", "area_right"} & set(ent.swing_horizontal_modes),
+          str(ent.swing_horizontal_modes))
     try:
-        await ent.async_set_swing_horizontal_mode("area_auto")
-        check("area choice without i-see is rejected", False, "no error")
+        # The service handler of Home Assistant checks the value against the list.
+        await ent.async_handle_set_swing_horizontal_mode_service("area_auto")
+        check("i-see off: Home Assistant rejects an AREA choice", False, "no error")
     except ServiceValidationError:
-        check("area choice without i-see is rejected", True)
+        check("i-see off: Home Assistant rejects an AREA choice", True)
 
     await ent.async_set_feature("isee", True)
+    check("i-see on: the AREA choices are back in the list",
+          len(ent.swing_horizontal_modes) == 9, str(ent.swing_horizontal_modes))
     await ent.async_set_swing_horizontal_mode("off")
     check("legacy 'off' -> area_auto", ent.swing_horizontal_mode == "area_auto")
     await ent.async_set_swing_horizontal_mode("on")
@@ -222,6 +230,85 @@ async def entity_checks() -> None:
         remote_entity="remote.y", name="u", retries=1, repeat_gap=0.0, install_position="left"
     )
     check("install_position left -> byte 14 bits 4-3 = 01", left._current_code()[14] & 0x18 == 0x08)
+
+
+async def econo_checks() -> None:
+    """ECONO COOL as the preset eco (§3.10, rule R6), and set_temperature with hvac_mode."""
+    ent = MitsubishiRemoteClimate(remote_entity="remote.x", name="t", retries=1, repeat_gap=0.0)
+    sent: list[bytes] = []
+
+    async def fake_send(f: bytes) -> None:
+        sent.append(f)
+
+    ent._send = fake_send
+    ent.async_write_ha_state = lambda: None
+
+    # The entity starts off. One action turns it on in COOL at 24 °C.
+    await ent.async_set_temperature(temperature=24, hvac_mode="cool")
+    check("set_temperature with hvac_mode: one frame, POWER on, COOL, 24 °C",
+          len(sent) == 1 and sent[0][5] == 0x20 and sent[0][6] & 0x38 == 0x18
+          and sent[0][7] == 8 and ent.hvac_mode == "cool", str(len(sent)))
+    try:
+        await ent.async_set_temperature(temperature=24, hvac_mode="fan_only")
+        check("set_temperature rejects an hvac_mode that the entity does not have",
+              False, "no error")
+    except ServiceValidationError:
+        check("set_temperature rejects an hvac_mode that the entity does not have",
+              len(sent) == 1 and ent.hvac_mode == "cool")
+
+    check("COOL: presets none and eco", ent.preset_modes == ["none", "eco"],
+          str(ent.preset_modes))
+    await ent.async_set_swing_mode("pos3")
+    await ent.async_set_preset_mode("eco")
+    f = sent[-1]
+    check("eco: frame has ECONO_COOL, VANE SWING and TEMP 24 + 2 = 26 °C",
+          f[14] & 0x20 == 0x20 and f[9] & 0x38 == 0x38 and f[7] == 26 - 16, f.hex(" "))
+    check("eco: the entity shows swing and 26 °C",
+          ent.preset_mode == "eco" and ent.swing_mode == "swing"
+          and ent.target_temperature == 26)
+    await ent.async_set_temperature(temperature=27)
+    check("eco: a new set temperature is the raised value (27 °C sent)",
+          sent[-1][7] == 27 - 16 and ent.target_temperature == 27)
+    await ent.async_set_preset_mode("none")
+    f = sent[-1]
+    check("eco off: ECONO_COOL 0, VANE back to POS3, TEMP 27 - 2 = 25 °C",
+          f[14] & 0x20 == 0 and f[9] & 0x38 == 0x18 and f[7] == 25 - 16, f.hex(" "))
+
+    await ent.async_set_temperature(temperature=31)
+    await ent.async_set_preset_mode("eco")
+    check("eco at 31 °C sends 31 °C (the maximum)",
+          sent[-1][7] == 15 and ent.target_temperature == 31)
+    await ent.async_set_preset_mode("none")
+    check("eco off: 31 °C again", ent.target_temperature == 31)
+    await ent.async_set_preset_mode("eco")
+    await ent.async_set_temperature(temperature=16)
+    check("eco: 16 °C becomes 18 °C", ent.target_temperature == 18 and sent[-1][7] == 2,
+          str(ent.target_temperature))
+
+    await ent.async_set_swing_mode("pos2")
+    check("R6: a VANE change ends eco",
+          ent.preset_mode == "none" and ent.swing_mode == "pos2" and sent[-1][14] & 0x20 == 0)
+
+    await ent.async_set_preset_mode("eco")
+    await ent.async_set_hvac_mode("off")
+    check("power-off keeps eco: the OFF frame has ECONO_COOL, eco stays in the list",
+          sent[-1][5] == 0 and sent[-1][14] & 0x20 == 0x20
+          and ent.preset_mode == "eco" and "eco" in ent.preset_modes)
+    await ent.async_set_hvac_mode("cool")
+    check("power-on in COOL keeps eco", ent.preset_mode == "eco" and sent[-1][14] & 0x20 == 0x20)
+
+    await ent.async_send_command(hvac_mode="heat", temperature=22, fan_mode="auto")
+    check("force_send: ECONO_COOL 0 and VANE AUTO",
+          sent[-1][14] & 0x20 == 0 and sent[-1][9] & 0x38 == 0, sent[-1].hex(" "))
+
+    await ent.async_set_hvac_mode("heat")
+    check("R6: a mode change ends eco", ent.preset_mode == "none" and sent[-1][14] & 0x20 == 0)
+    check("HEAT: the only preset is none", ent.preset_modes == ["none"], str(ent.preset_modes))
+    try:
+        await ent.async_handle_set_preset_mode_service("eco")
+        check("HEAT: Home Assistant rejects eco", False, "no error")
+    except ServiceValidationError:
+        check("HEAT: Home Assistant rejects eco", True)
 
 
 def test_install_position_option() -> None:
@@ -243,6 +330,7 @@ def main() -> int:
     test_modulate()
     test_install_position_option()
     asyncio.run(entity_checks())
+    asyncio.run(econo_checks())
 
     failed = [name for ok, name in RESULTS if not ok]
     print()

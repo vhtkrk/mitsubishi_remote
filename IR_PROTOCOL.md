@@ -476,7 +476,9 @@ ECONO_COOL (bit 5):
 - ECONO_COOL works only in COOL [S3 En-7].
 - A VANE press or a mode change cancels ECONO_COOL [S4 9-5].
 - With ECONO_COOL, the unit swings VANE in cycles and raises the target by 2 °C [S3 En-7] [S4 9-5].
-- UNKNOWN: whether the remote also changes TEMP or VANE in the same frame (§6, U3).
+- When ECONO_COOL starts, the remote display shows VANE = SWING and the set temperature
+  2 °C higher (repo owner). The integration assumes that the frame carries the same values:
+  VANE = SWING and TEMP + 2 °C, 31 °C at most. No capture confirms this (§6, U3).
 
 Byte 14 for common states:
 
@@ -526,7 +528,7 @@ The reaction of the unit to a broken rule is UNKNOWN (§6, U6).
 | R3 | AREA and WIDE_VANE exclude each other. If AREA ≠ OFF, then WIDE_VANE = NONE. If WIDE_VANE ≠ NONE, then AREA = OFF. | [A] [B] [C]; [S3 En-4]; [S4 9-7 NOTE3] |
 | R4 | AREA ≠ OFF needs ISEE = 1. When you set ISEE = 0, also set AREA = OFF and send a WIDE_VANE value. | [S3 En-4]; [S4 9-7 NOTE1] |
 | R5 | After AREA changes to OFF, the remote sends the WIDE_VANE value from before AREA. | [S4 9-7 NOTE2] |
-| R6 | ECONO_COOL = 1 needs MODE = COOL. Clear ECONO_COOL when MODE or VANE changes. | [S3 En-7]; [S4 9-5] |
+| R6 | ECONO_COOL = 1 needs MODE = COOL. Clear ECONO_COOL when MODE or VANE changes. With ECONO_COOL = 1, send VANE = SWING and TEMP + 2 °C (assumed, U3). | [S3 En-7]; [S4 9-5]; remote display (repo owner) |
 | R7 | The TIMER bits must match bytes 11 and 12. T_OFF = 1 only with an OFF_TIMER time. T_ON = 1 only with an ON_TIMER time. T_ANY = T_ON OR T_OFF. | WEAK [S1] [S2] [S6] |
 | R8 | The unit reads CLEAN when it stops. To get a CLEAN run, send CLEAN = 1 in the OFF frame (POWER = 0). | [S3 En-7]; [S4 9-9] |
 | R9 | ISEE changes only in COOL or HEAT. The bit stays in frames of the other modes. The unit uses it only in COOL and HEAT. | [S4 9-6]; [S5] |
@@ -545,7 +547,7 @@ Dependency summary:
 | MODE2 | MODE | derived (R2) |
 | AREA | WIDE_VANE | exclusive (R3) |
 | AREA | ISEE | needs ISEE = 1 (R4) |
-| ECONO_COOL | MODE, VANE | needs COOL; a VANE change cancels it (R6) |
+| ECONO_COOL | MODE, VANE, TEMP | needs COOL; a VANE change cancels it; it sets VANE = SWING and TEMP + 2 °C (R6) |
 | TIMER | bytes 11, 12 | bits match the set times (R7) |
 | CLEAN | POWER | takes effect at POWER = 0 (R8) |
 | ISEE | MODE | takes effect only in COOL and HEAT (R9) |
@@ -727,7 +729,7 @@ if __name__ == "__main__":
 |---|---|---|
 | U1 | Where does the frame carry the remote number (jumpers J1 and J2)? | [S4 8-2] describes four remote numbers. The first remote that a unit receives after power-on becomes its remote. All known frames come from unmodified remotes. |
 | U2 | What TEMP does the remote send in DRY? | The unit ignores it [S4 9-2]. No DRY capture exists. |
-| U3 | Does the remote change TEMP or VANE when ECONO_COOL = 1? | The unit adds 2 °C and swings VANE [S4 9-5]. No ECONO_COOL capture exists. |
+| U3 | Does the remote change TEMP or VANE when ECONO_COOL = 1? What does it send when ECONO_COOL ends? | The unit adds 2 °C and swings VANE [S4 9-5]. The remote display shows VANE = SWING and TEMP + 2 °C (repo owner), and the integration sends these values. When ECONO_COOL ends, the integration sends TEMP and VANE from before ECONO_COOL. No ECONO_COOL capture exists. |
 | U4 | How is the "no direct airflow" function encoded? A VANE press of 2 seconds or more moves VANE to horizontal and stops the compressor for 3 minutes. | [S4 9-5 (9)] describes it. No source shows the frame. VANE code 6 is unused, but nothing links it to this function. |
 | U5 | What do the MODE2 bits mean? Does the unit accept MODE2 = 0 in COOL and DRY? | [S5] sends MODE2 = 0 in every mode and targets this unit. Not tested. |
 | U6 | How does the unit react to frames that break §4 (AREA with ISEE = 0, AREA together with WIDE_VANE, FAN bit 7 = 1)? | Not tested. |
@@ -831,3 +833,5 @@ Other inputs:
   Mitsubishi Model MSZ-FE12NA") is the origin of `PowerfulMode`, FAN AUTO = `0x80`, and
   the byte 14 = `0x10` template in version 0.4.0 of this repo. It describes another model.
 - The repo owner reports that PLASMA = byte 15 `0x40` works on the unit.
+- The repo owner reports that the remote display shows VANE = SWING and the set temperature
+  2 °C higher when ECONO_COOL starts.

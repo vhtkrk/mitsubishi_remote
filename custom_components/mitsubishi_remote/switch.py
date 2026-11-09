@@ -42,7 +42,8 @@ class MitsubishiFeatureSwitch(SwitchEntity, RestoreEntity):
         spec = FEATURES[feature]
         self._climate = climate
         self._feature = feature
-        self._attr_name = spec["name"]
+        # The entities have no device, so the name carries the AC name.
+        self._attr_name = f"{climate.name} {spec['name']}"
         self._attr_icon = spec["icon"]
         self._attr_unique_id = f"{climate.unique_id}_{feature}"
         self._attr_is_on = bool(climate.feature_states.get(feature, False))
@@ -77,6 +78,12 @@ class MitsubishiFeatureSwitch(SwitchEntity, RestoreEntity):
         restored = last_state.state == "on"
         self._attr_is_on = restored
         self._climate.feature_states[self._feature] = restored
+        # The climate state depends on the features: its left/right list has
+        # the AREA choices only while i-see is on (rule R4). If the climate
+        # entity is already in Home Assistant, write its state again. If not,
+        # its first state write includes the restored value.
+        if self._climate.hass is not None:
+            self._climate.async_write_ha_state()
         _LOGGER.debug(
             "%s restored: %s (no IR sent)",
             self.entity_id,

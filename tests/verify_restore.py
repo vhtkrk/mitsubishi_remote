@@ -162,13 +162,36 @@ async def main():
     check("RestoredExtraData round-trip", restored.as_dict() == blob)
     check("all keys present", set(blob) == {
         "active_mode", "hvac_mode", "target_temperature", "fan_mode", "swing_mode",
-        "swing_horizontal_mode", "last_wide_vane",
+        "swing_horizontal_mode", "last_wide_vane", "econo",
     }, sorted(blob))
     e2 = make()
     await restore(e2, extra=Extra(blob))
     check("AREA choice and hidden WIDE_VANE survive a restart",
           e2._attr_swing_horizontal_mode == "area_right" and e2._last_wide_vane == "far_left",
           f"{e2._attr_swing_horizontal_mode} {e2._last_wide_vane}")
+
+    # 7b. ECONO COOL survives a restart, but only with COOL as the mode (R6)
+    print("-- ECONO COOL restore --")
+    e = make()
+    e._active_mode = e._attr_hvac_mode = HVACMode.COOL
+    e._attr_target_temperature = 24
+    e._attr_swing_mode = "pos3"
+    e._econo = True
+    blob = json.loads(json.dumps(e.extra_restore_state_data.as_dict()))
+    check("stored temperature and VANE are the values without eco",
+          blob["target_temperature"] == 24 and blob["swing_mode"] == "pos3", blob)
+    e2 = make()
+    await restore(e2, extra=Extra(blob))
+    check("eco restored: shows 26 °C and swing",
+          e2.preset_mode == "eco" and e2.target_temperature == 26 and e2.swing_mode == "swing",
+          f"{e2.preset_mode} {e2.target_temperature} {e2.swing_mode}")
+    e3 = make()
+    await restore(e3, extra=Extra({**blob, "active_mode": "heat", "hvac_mode": "heat"}))
+    check("eco with HEAT as the mode is not restored", e3.preset_mode == "none")
+    e4 = make()
+    await restore(e4, extra=Extra({**blob, "econo": "yes"}))
+    check("eco value that is not True is not restored", e4.preset_mode == "none")
+    check("eco restore sent no IR", e2.sent == [] and e3.sent == [] and e4.sent == [])
 
     # 8. power-off preserves mode/temp/fan bytes (byte 5 only)
     print("-- power-off frame --")

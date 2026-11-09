@@ -207,7 +207,9 @@ def test_switch_entities() -> None:
     check("three switches created", len(switches) == 3, str(len(switches)))
     check("switch keys match FEATURE_KEYS",
           [s._feature for s in switches] == FEATURE_KEYS)
-    check("switch names", [s.name for s in switches] == ["I-See", "Clean", "Plasma"])
+    check("switch names start with the climate name",
+          [s.name for s in switches] == ["Study AC I-See", "Study AC Clean", "Study AC Plasma"],
+          str([s.name for s in switches]))
     check("unique ids are stable",
           [s.unique_id for s in switches] == [
               "mitsubishi_remote_remote_blaster_isee",
@@ -367,6 +369,33 @@ async def _isee_off_cancels_area() -> None:
           climate.swing_horizontal_mode == "center", climate.swing_horizontal_mode)
 
 
+def test_isee_restore_updates_climate() -> None:
+    asyncio.run(_isee_restore_updates_climate())
+
+
+async def _isee_restore_updates_climate() -> None:
+    """A restored i-see off must reach the left/right list of the climate state."""
+    climate = make_climate()
+    written: list = []
+    climate.async_write_ha_state = lambda: written.append(climate.swing_horizontal_modes)
+    await make_switch(climate, "isee", last_state=FakeState("off")).async_added_to_hass()
+    check("restored i-see off: climate state written again", len(written) == 1, str(written))
+    check("restored i-see off: the written list has no AREA choice",
+          bool(written) and "area_auto" not in written[-1], str(written))
+    check("restored i-see off: no IR", frames_sent(climate) == [])
+
+    # A climate entity that Home Assistant has not added yet has hass = None.
+    # Its own first state write includes the restored value.
+    early = make_climate()
+    early.hass = None
+    early_writes: list = []
+    early.async_write_ha_state = lambda: early_writes.append(1)
+    await make_switch(early, "isee", last_state=FakeState("off")).async_added_to_hass()
+    check("climate not added yet: no state write", early_writes == [], str(early_writes))
+    check("climate not added yet: the list follows the restored i-see",
+          "area_auto" not in early.swing_horizontal_modes)
+
+
 def main() -> int:
     test_bit_values()
     test_each_bit_independent()
@@ -378,6 +407,7 @@ def main() -> int:
     test_switch_platform_handoff()
     test_force_send_includes_features()
     test_isee_off_cancels_area()
+    test_isee_restore_updates_climate()
 
     failed = [name for ok, name in RESULTS if not ok]
     print()

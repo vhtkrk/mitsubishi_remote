@@ -12,6 +12,9 @@ import logging
 from typing import Any
 
 from homeassistant.components.climate import (
+    ATTR_HVAC_MODE,
+    PRESET_ECO,
+    PRESET_NONE,
     ClimateEntity,
     ClimateEntityFeature,
     HVACMode,
@@ -99,7 +102,13 @@ SWING_HORIZONTAL_TO_CODE: dict[str, tuple[Area, WideVane]] = {
 }
 SWING_HORIZONTAL_MODES = list(SWING_HORIZONTAL_TO_CODE)
 AREA_CHOICES = ("area_auto", "area_left", "area_right")
+WIDE_VANE_MODES = [m for m in SWING_HORIZONTAL_MODES if m not in AREA_CHOICES]
 DEFAULT_WIDE_VANE = "center"
+
+# ECONO COOL is the preset eco. The remote display then shows VANE = SWING and
+# the set temperature 2 °C higher, and the frame carries the same values
+# (IR_PROTOCOL.md §3.10, rule R6).
+ECONO_TEMP_RAISE = 2
 
 INSTALL_TO_CODE = {
     "left": InstallPos.LEFT,
@@ -200,6 +209,7 @@ class MitsubishiExtraStoredData(ExtraStoredData):
         swing_mode: str | None,
         swing_horizontal_mode: str | None = None,
         last_wide_vane: str | None = None,
+        econo: bool = False,
     ) -> None:
         self.active_mode = active_mode
         self.hvac_mode = hvac_mode
@@ -208,6 +218,7 @@ class MitsubishiExtraStoredData(ExtraStoredData):
         self.swing_mode = swing_mode
         self.swing_horizontal_mode = swing_horizontal_mode
         self.last_wide_vane = last_wide_vane
+        self.econo = econo
 
     def as_dict(self) -> dict[str, Any]:
         """Return a JSON-serialisable representation of the state."""
@@ -219,6 +230,7 @@ class MitsubishiExtraStoredData(ExtraStoredData):
             "swing_mode": self.swing_mode,
             "swing_horizontal_mode": self.swing_horizontal_mode,
             "last_wide_vane": self.last_wide_vane,
+            "econo": self.econo,
         }
 
 
@@ -234,7 +246,6 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
     ]
     _attr_fan_modes = FAN_MODES
     _attr_swing_modes = SWING_MODES
-    _attr_swing_horizontal_modes = SWING_HORIZONTAL_MODES
     _attr_min_temp = DEFAULT_MIN_TEMP
     _attr_max_temp = DEFAULT_MAX_TEMP
     _attr_target_temperature_step = 1
@@ -245,6 +256,7 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
         | ClimateEntityFeature.FAN_MODE
         | ClimateEntityFeature.SWING_MODE
         | ClimateEntityFeature.SWING_HORIZONTAL_MODE
+        | ClimateEntityFeature.PRESET_MODE
     )
 
     def __init__(
@@ -276,6 +288,8 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
         self._power = False
         # The mode that power-on returns to. It is stored across restarts.
         self._active_mode: HVACMode = HVACMode.COOL
+        # ECONO COOL (preset eco). Only True while COOL is the mode (rule R6).
+        self._econo = False
 
         # i-see / clean / plasma. This entity owns them because it owns the
         # frame and the transport. The switches in switch.py call
@@ -296,6 +310,49 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
             return self._last_wide_vane
         return choice
 
+    @property
+    def swing_horizontal_modes(self) -> list[str]:
+        """Return the left/right airflow values that the unit accepts now.
+
+        Rule R4: AREA needs i-see, so the AREA choices are in the list only
+        while i-see is on. Home Assistant rejects a value that is not in the
+        list before it calls async_set_swing_horizontal_mode.
+        """
+        return SWING_HORIZONTAL_MODES if self._feature("isee") else WIDE_VANE_MODES
+
+    @property
+    def target_temperature(self) -> int:
+        """Return the set temperature that the remote shows and sends.
+
+        ECONO COOL shows it 2 °C higher. The entity stores the value without
+        the raise, so the value comes back when ECONO COOL ends.
+        """
+        if self._econo:
+            return min(self._attr_target_temperature + ECONO_TEMP_RAISE, DEFAULT_MAX_TEMP)
+        return self._attr_target_temperature
+
+    @property
+    def swing_mode(self) -> str:
+        """Return the up/down airflow. ECONO COOL shows and sends swing."""
+        return "swing" if self._econo else self._attr_swing_mode
+
+    @property
+    def preset_mode(self) -> str:
+        """Return eco while ECONO COOL is on."""
+        return PRESET_ECO if self._econo else PRESET_NONE
+
+    @property
+    def preset_modes(self) -> list[str]:
+        """Return the presets that the unit accepts now.
+
+        Rule R6: ECONO COOL works only in COOL. The manuals do not name
+        power-off as an end of ECONO COOL, so eco stays in the list while the
+        unit is off with COOL as its mode.
+        """
+        if self._active_mode == HVACMode.COOL:
+            return [PRESET_NONE, PRESET_ECO]
+        return [PRESET_NONE]
+
     def _feature(self, key: str) -> bool:
         """Return a feature's current state, falling back to its default."""
         return bool(self.feature_states.get(key, FEATURE_DEFAULTS[key]))
@@ -315,6 +372,7 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
             "install_pos": INSTALL_TO_CODE[self._install_position],
             "clean": self._feature("clean"),
             "plasma": self._feature("plasma"),
+            "econo_cool": self._econo,
         }
         fields.update(overrides)
         return build_frame(**fields)
@@ -354,7 +412,8 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
     ) -> None:
         """Encode and send a frame for the debug service.
 
-        VANE is AUTO. The other fields keep the entity's current state.
+        VANE is AUTO and ECONO COOL is off. The other fields keep the entity's
+        current state.
         """
         power = power and hvac_mode != HVACMode.OFF
         mode = HVAC_TO_MODE.get(hvac_mode, HVAC_TO_MODE.get(self._active_mode, Mode.COOL))
@@ -364,6 +423,7 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
             temperature=temperature,
             fan=FAN_TO_CODE.get(normalise_fan_mode(fan_mode), Fan.AUTO),
             vane=Vane.AUTO,
+            econo_cool=False,
         )
         await self._send(frame)
 
@@ -411,26 +471,54 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
 
     # -- climate callbacks --------------------------------------------------
 
+    def _set_mode(self, hvac_mode: str) -> None:
+        """Set the power and the mode. Send nothing.
+
+        Rule R6: a change to a mode other than COOL ends ECONO COOL.
+        Power-off keeps the mode, so it keeps ECONO COOL.
+        """
+        self._attr_hvac_mode = HVACMode(hvac_mode)
+        self._power = self._attr_hvac_mode != HVACMode.OFF
+        if self._power:
+            self._active_mode = self._attr_hvac_mode
+        if self._active_mode != HVACMode.COOL:
+            self._econo = False
+
     async def async_set_hvac_mode(self, hvac_mode: str) -> None:
-        if hvac_mode == HVACMode.OFF:
-            self._power = False
-            self._attr_hvac_mode = HVACMode.OFF
-            # Rule R1: the power-off frame is the full state with POWER = 0.
-            # It also carries CLEAN, which the unit reads when it stops (R8).
-            await self._send(self._current_code())
-        else:
-            self._power = True
-            # Set the mode before encoding: _current_code() reads it.
-            self._active_mode = HVACMode(hvac_mode)
-            self._attr_hvac_mode = HVACMode(hvac_mode)
-            await self._send(self._current_code())
+        # Rule R1: the power-off frame is the full state with POWER = 0. It
+        # also carries CLEAN, which the unit reads when it stops (R8).
+        self._set_mode(hvac_mode)
+        await self._send(self._current_code())
         self.async_write_ha_state()
 
     async def async_set_temperature(self, **kwargs) -> None:
+        """Set the temperature, and the mode if the action has `hvac_mode`.
+
+        Home Assistant passes `hvac_mode` on without a check against
+        hvac_modes, so this method checks it. One frame carries both changes.
+        """
+        mode = kwargs.get(ATTR_HVAC_MODE)
+        if mode is not None:
+            if mode not in self.hvac_modes:
+                raise ServiceValidationError(
+                    translation_domain="climate",
+                    translation_key="not_valid_hvac_mode",
+                    translation_placeholders={
+                        "mode": mode,
+                        "modes": ", ".join(self.hvac_modes),
+                    },
+                )
+            self._set_mode(mode)
         if ATTR_TEMPERATURE in kwargs:
-            self._attr_target_temperature = int(round(kwargs[ATTR_TEMPERATURE]))
-            if self._power:
-                await self._send(self._current_code())
+            temp = int(round(kwargs[ATTR_TEMPERATURE]))
+            if self._econo:
+                # The entity shows the raised value, but it stores the value
+                # without the raise. 16 or 17 °C therefore shows as 18 °C.
+                temp = max(DEFAULT_MIN_TEMP, temp - ECONO_TEMP_RAISE)
+            self._attr_target_temperature = temp
+        # A mode change always sends, as async_set_hvac_mode does.
+        if self._power or mode is not None:
+            await self._send(self._current_code())
         self.async_write_ha_state()
 
     async def async_set_fan_mode(self, fan_mode: str) -> None:
@@ -440,11 +528,21 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
         self.async_write_ha_state()
 
     async def async_set_swing_mode(self, swing_mode: str) -> None:
-        """Set VANE (up/down airflow)."""
+        """Set VANE (up/down airflow). Rule R6: a VANE change ends ECONO COOL."""
         self._attr_swing_mode = normalise_swing_mode(swing_mode) or "auto"
+        self._econo = False
         if self._power:
             await self._send(self._current_code())
         self.async_write_ha_state()
+
+    async def async_set_preset_mode(self, preset_mode: str) -> None:
+        """Turn ECONO COOL on (eco) or off (none).
+
+        Home Assistant has already checked the value against preset_modes,
+        so eco arrives only while COOL is the mode (rule R6).
+        """
+        self._econo = preset_mode == PRESET_ECO
+        await self.async_send_current_state()
 
     async def async_set_swing_horizontal_mode(self, swing_horizontal_mode: str) -> None:
         """Set AREA or WIDE_VANE (left/right airflow)."""
@@ -452,10 +550,6 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
             normalise_swing_horizontal_mode(swing_horizontal_mode)
             or self.swing_horizontal_mode
         )
-        if choice in AREA_CHOICES and not self._feature("isee"):
-            raise ServiceValidationError(
-                f"{choice} needs i-see. Turn on the I-See switch first."
-            )
         if choice not in AREA_CHOICES:
             self._last_wide_vane = choice
         self._attr_swing_horizontal_mode = choice
@@ -476,6 +570,7 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
             swing_mode=self._attr_swing_mode,
             swing_horizontal_mode=self._attr_swing_horizontal_mode,
             last_wide_vane=self._last_wide_vane,
+            econo=self._econo,
         )
 
     async def async_added_to_hass(self) -> None:
@@ -495,6 +590,8 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
 
         if (active := stored.get("active_mode")) in HVAC_TO_MODE:
             self._active_mode = HVACMode(active)
+        # Rule R6: ECONO COOL only with COOL as the mode.
+        self._econo = stored.get("econo") is True and self._active_mode == HVACMode.COOL
 
         mode = stored.get("hvac_mode", prev_state)
         if mode in self._attr_hvac_modes:
@@ -536,13 +633,15 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
         # No IR here. The link is one-way, so a transmission at startup would
         # undo any change made with the handheld remote while HA was down.
         _LOGGER.info(
-            "%s restored: mode=%s temp=%s fan=%s swing=%s swing_h=%s (no IR sent)",
+            "%s restored: mode=%s temp=%s fan=%s swing=%s swing_h=%s preset=%s"
+            " (no IR sent)",
             self.entity_id,
             self._attr_hvac_mode,
             self._attr_target_temperature,
             self._attr_fan_mode,
             self._attr_swing_mode,
             self._attr_swing_horizontal_mode,
+            self.preset_mode,
         )
 
 

@@ -12,8 +12,8 @@ The integration encodes Mitsubishi IR frames. It sends them through the
 `remote.send_command` service of a LocalTuyaIR remote entity
 (`remote_entity`), or through an `infrared` entity (`infrared_entity`, Home
 Assistant 2026.5 or later). It adds a `climate` entity (mode, set
-temperature, fan, airflow) and three switches. IR_PROTOCOL.md in the
-repository root describes the frame.
+temperature, fan, airflow, ECONO COOL as the preset eco) and three switches.
+IR_PROTOCOL.md in the repository root describes the frame.
 
 It also registers a debug service:
 

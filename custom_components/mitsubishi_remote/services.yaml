@@ -35,8 +35,9 @@ force_send:
     fan_mode:
       name: Fan mode
       description: >-
-        Fan speed. VANE (up/down airflow) is Auto for this diagnostic call.
-        The other settings keep the entity's current state.
+        Fan speed. VANE (up/down airflow) is Auto and ECONO COOL is off for
+        this diagnostic call. The other settings keep the entity's current
+        state.
       required: false
       default: auto
       selector:

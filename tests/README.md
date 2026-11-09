@@ -28,10 +28,10 @@ Each script prints PASS or FAIL for each check and exits with a non-zero code wh
 
 | Script | What it checks |
 | --- | --- |
-| `verify_protocol.py` | The encoder against IR_PROTOCOL.md. It rebuilds the real captures A, B and C and the examples E1 and E2 byte for byte, checks every field value, rejects frames that break rules R3, R4 and R6, and checks the raw timing list. It also checks the left/right airflow of the climate entity (AREA and WIDE VANE) and the `install_position` option. |
-| `verify_features.py` | The I-See, Clean and Plasma switches: their bits, how the climate platform creates them, when they transmit, restore without IR, and that I-See off cancels an AREA choice. |
-| `verify_fan_swing.py` | Every fan and swing value has an icon and a label. Old values map to the new ones, each value gives the right frame, and the `force_send` service works. |
+| `verify_protocol.py` | The encoder against IR_PROTOCOL.md. It rebuilds the real captures A, B and C and the examples E1 and E2 byte for byte, checks every field value, rejects frames that break rules R3, R4 and R6, and checks the raw timing list. It also checks the left/right airflow of the climate entity (AREA and WIDE VANE), ECONO COOL (the preset `eco`), `set_temperature` with `hvac_mode`, and the `install_position` option. |
+| `verify_features.py` | The I-See, Clean and Plasma switches: their bits and names, how the climate platform creates them, when they transmit, restore without IR, and that I-See off cancels an AREA choice. It also checks that a restored I-See value reaches the left/right list of the climate entity. |
+| `verify_fan_swing.py` | Every fan, swing and preset value has an icon and a label. Old values map to the new ones, each value gives the right frame, and the `force_send` service works. |
 | `verify_infrared.py` | The `infrared_entity` option. It starts a Home Assistant core with the `infrared` component and a test emitter, sends a frame, and checks the timings, the carrier and the retries. It also checks that setup rejects a configuration with no transmitter or with two. |
-| `verify_restore.py` | Restore after a restart: defaults, a full restore, an `off` entity that keeps its mode, old state formats, bad stored values, a storage round trip, and the power-off frame. |
+| `verify_restore.py` | Restore after a restart: defaults, a full restore, an `off` entity that keeps its mode, old state formats, bad stored values, a storage round trip, ECONO COOL, and the power-off frame. |
 
 `verify_fan_swing.py` reads `tests/climate_icons.json`, a copy of `homeassistant/components/climate/icons.json` from Home Assistant 2025.1.4, so the icon checks need no network. Copy the file again when you change the Home Assistant version of the tests. The icon check follows the rule of the frontend: the integration's own `icons.json` first, then the map of Home Assistant, else a blank default dot.

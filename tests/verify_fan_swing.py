@@ -89,7 +89,8 @@ async def main():
     for attribute, values in (
         ("fan_mode", entity._attr_fan_modes),
         ("swing_mode", entity._attr_swing_modes),
-        ("swing_horizontal_mode", entity._attr_swing_horizontal_modes),
+        ("swing_horizontal_mode", C.SWING_HORIZONTAL_MODES),
+        ("preset_mode", [C.PRESET_NONE, C.PRESET_ECO]),
     ):
         for value in values:
             icon = icon_for(attribute, value)

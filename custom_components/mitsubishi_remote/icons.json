@@ -31,6 +31,12 @@
               "far_right": "mdi:arrow-collapse-right",
               "swing": "mdi:arrow-expand-horizontal"
             }
+          },
+          "preset_mode": {
+            "state": {
+              "none": "mdi:leaf-off",
+              "eco": "mdi:leaf"
+            }
           }
         }
       }

@@ -11,5 +11,5 @@
   "issue_tracker": "https://github.com/vhtkrk/mitsubishi_remote/issues",
   "loggers": ["custom_components.mitsubishi_remote"],
   "requirements": [],
-  "version": "0.6.0"
+  "version": "0.7.0"
 }

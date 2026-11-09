@@ -60,20 +60,29 @@ A LocalTuyaIR blaster gets the same pulses through both options. The unique ID o
 | Attribute | Controls | Values |
 | --- | --- | --- |
 | `hvac_mode` | Power and mode | `off`, `auto`, `cool`, `heat`, `dry` |
-| `temperature` | Set temperature | 16 to 31 °C in steps of 1 °C. The unit ignores it in `dry`. |
+| `temperature` | Set temperature | 16 to 31 °C in steps of 1 °C, 18 to 31 °C with `eco`. The unit ignores it in `dry`. |
 | `fan_mode` | Fan speed | `auto`, `low`, `medium`, `high`, `super_high` |
 | `swing_mode` | Up/down airflow (VANE button) | `auto`, `pos1` (highest) to `pos5` (lowest), `swing` |
 | `swing_horizontal_mode` | Left/right airflow (AREA and WIDE VANE buttons) | `area_auto`, `area_left`, `area_right`, `far_left`, `left`, `center`, `right`, `far_right`, `swing` |
+| `preset_mode` | ECONO COOL (ECONO COOL button) | `none`, `eco` (COOL only) |
 
-The `area_*` values let the i-see sensor aim the airflow, like the AREA button of the remote. The other values are the positions of the WIDE VANE button. The unit accepts only one of the two at a time, so one list holds both. An `area_*` value needs the I-See switch on. When you turn I-See off, the left/right airflow returns to the last WIDE VANE value (`center` by default).
+The `area_*` values let the i-see sensor aim the airflow, like the AREA button of the remote. The other values are the positions of the WIDE VANE button. The unit accepts only one of the two at a time, so one list holds both. AREA needs i-see, so the list has the `area_*` values only while the I-See switch is on. When you turn I-See off, the `area_*` values leave the list, and the left/right airflow returns to the last WIDE VANE value (`center` by default). Home Assistant rejects an `area_*` value in an action while I-See is off.
+
+The preset `eco` is ECONO COOL. The preset list has `eco` only while COOL is the mode. The list keeps `eco` while the unit is off after COOL, because the manuals do not name power-off as an end of ECONO COOL.
+
+With `eco`, the entity shows and sends what the remote display shows: `swing_mode` is `swing`, and the set temperature is 2 °C higher (31 °C at most). The entity keeps the values from before `eco`, and they come back when `eco` ends. A change of the mode or of `swing_mode` ends `eco`, as on the remote. A set temperature that you send during `eco` is the raised value, so 16 °C and 17 °C become 18 °C.
 
 The integration has its own icon and label for each value (`icons.json` and `translations/en.json`).
 
 When you turn the entity off, it sends the full state with the power bit cleared, as the original remote does.
 
+A `climate.set_temperature` action can also set `hvac_mode`. The entity then sends one frame with both changes.
+
 ### Switches
 
-The integration adds three switches: I-See, Clean and Plasma. All three are on by default.
+The integration adds three switches: I-See, Clean and Plasma. All three are on by default. The unit uses i-see only in COOL and HEAT. In AUTO and DRY, the integration keeps and sends the I-See value, but the unit ignores it.
+
+Each switch name starts with the name of the climate entity, for example `Bedroom AC Clean`. Versions before 0.7.0 used only the feature name. Home Assistant keeps the entity IDs of existing switches, for example `switch.clean`.
 
 A switch change goes out at once when the unit is on. When the unit is off, the integration keeps the change and sends it with the next frame. The unit starts the clean cycle when it stops after COOL or DRY, so turn Clean on before you turn the unit off.
 
@@ -92,16 +101,16 @@ data:
   power: true
 ```
 
-The frame has VANE set to `auto`. All other settings come from the current state of the entity.
+The frame has VANE set to `auto` and ECONO COOL off. All other settings come from the current state of the entity.
 
 ## After a restart
 
-The climate entity restores its mode, set temperature, fan and airflow settings. It also stores the mode that power-on returns to, so an `off` entity still knows that it was in `heat`. The switches restore their own state.
+The climate entity restores its mode, set temperature, fan and airflow settings, and the preset. It also stores the mode that power-on returns to, so an `off` entity still knows that it was in `heat`. The switches restore their own state.
 
 A restore sends no IR. The link is one-way, and a frame at startup could undo a change made with the handheld remote while Home Assistant was down. Press any control to send the state again. The log shows a line like this after a restore:
 
 ```
-climate.bedroom_ac restored: mode=heat temp=23 fan=high swing=auto swing_h=area_auto (no IR sent)
+climate.bedroom_ac restored: mode=heat temp=23 fan=high swing=auto swing_h=area_auto preset=none (no IR sent)
 ```
 
 ## Upgrade from 0.4
@@ -115,7 +124,7 @@ The `command_format` and `hex_prefix` options are gone, because the integration 
 - The IR link is one-way. The entity shows the state that Home Assistant sent, and it does not see changes made with the handheld remote.
 - `remote_entity` works only with LocalTuyaIR. The integration sends each frame as a `raw:` timing list through `remote.send_command`, and that string format belongs to LocalTuyaIR. Other `remote` integrations expect their own formats (for example, Broadlink expects base64 packets). For other transmitters, use `infrared_entity`.
 - Nobody has tried `infrared_entity` with a real transmitter yet. The tests send frames through the `infrared` component of Home Assistant to a test emitter.
-- The integration does not expose the timers or ECONO COOL. Section 6 of IR_PROTOCOL.md lists what is still unknown about the protocol.
+- The integration does not expose the timers. Section 6 of IR_PROTOCOL.md lists what is still unknown about the protocol, for example the exact ECONO COOL frame.
 
 ## Development
 

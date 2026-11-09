@@ -35,6 +35,12 @@
               "far_right": "Far right",
               "swing": "Swing"
             }
+          },
+          "preset_mode": {
+            "state": {
+              "none": "None",
+              "eco": "Econo cool"
+            }
           }
         }
       }
