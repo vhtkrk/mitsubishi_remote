@@ -16,6 +16,18 @@
             "on": "mdi:fan"
           }
         },
+        "preset_mode": {
+          "default": "mdi:circle-medium",
+          "state": {
+            "activity": "mdi:motion-sensor",
+            "away": "mdi:account-arrow-right",
+            "boost": "mdi:rocket-launch",
+            "comfort": "mdi:sofa",
+            "eco": "mdi:leaf",
+            "home": "mdi:home",
+            "sleep": "mdi:bed"
+          }
+        },
         "swing_horizontal_mode": {
           "default": "mdi:circle-medium",
           "state": {

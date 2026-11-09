@@ -1,7 +1,6 @@
 """Protocol checks against IR_PROTOCOL.md and the real captures in it.
 
-Run with:
-    uv run --python 3.13 --with 'homeassistant==2025.1.4' python tests/verify_protocol.py
+tests/README.md explains how to run it.
 """
 
 from __future__ import annotations
@@ -16,10 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from homeassistant.components.climate import ClimateEntityFeature  # noqa: E402
 from homeassistant.exceptions import ServiceValidationError  # noqa: E402
 
-from custom_components.mitsubishi_remote.climate import (  # noqa: E402
-    MitsubishiRemoteClimate,
-    normalise_install_position,
-)
+from custom_components.mitsubishi_remote.climate import MitsubishiRemoteClimate  # noqa: E402
 from custom_components.mitsubishi_remote.mitsubishi_protocol import (  # noqa: E402
     Area,
     Fan,
@@ -169,8 +165,13 @@ def test_modulate() -> None:
     check("both copies decode back to the frame, bit 0 first", decoded == [CAP_A, CAP_A])
 
 
+def make_entity(**kw) -> MitsubishiRemoteClimate:
+    """A climate entity for an AC named "t" on the transmitter remote.x."""
+    return MitsubishiRemoteClimate(unique_id="t", name="t", transmitter="remote.x", **kw)
+
+
 async def entity_checks() -> None:
-    ent = MitsubishiRemoteClimate(remote_entity="remote.x", name="t", retries=1, repeat_gap=0.0)
+    ent = make_entity()
     sent: list[bytes] = []
 
     async def fake_send(f: bytes) -> None:
@@ -216,25 +217,21 @@ async def entity_checks() -> None:
     await ent.async_set_feature("isee", True)
     check("i-see on: the AREA choices are back in the list",
           len(ent.swing_horizontal_modes) == 9, str(ent.swing_horizontal_modes))
-    await ent.async_set_swing_horizontal_mode("off")
-    check("legacy 'off' -> area_auto", ent.swing_horizontal_mode == "area_auto")
-    await ent.async_set_swing_horizontal_mode("on")
-    check("legacy 'on' -> swing", ent.swing_horizontal_mode == "swing")
 
     await ent.async_set_swing_mode("pos3")
     check("swing_mode pos3 -> VANE 0x58", sent[-1][9] & 0x78 == 0x58, f"{sent[-1][9]:#04x}")
     await ent.async_set_fan_mode("super_high")
     check("fan super_high -> FAN 4", sent[-1][9] & 0x07 == 4, f"{sent[-1][9]:#04x}")
 
-    left = MitsubishiRemoteClimate(
-        remote_entity="remote.y", name="u", retries=1, repeat_gap=0.0, install_position="left"
-    )
-    check("install_position left -> byte 14 bits 4-3 = 01", left._current_code()[14] & 0x18 == 0x08)
+    for position, value in (("left", 0x08), ("center", 0x10), ("right", 0x18)):
+        f = make_entity(install_position=position)._current_code()
+        check(f"install_position {position} -> byte 14 bits 4-3 = {value:#04x}",
+              f[14] & 0x18 == value, f"{f[14]:#04x}")
 
 
 async def econo_checks() -> None:
     """ECONO COOL as the preset eco (§3.10, rule R6), and set_temperature with hvac_mode."""
-    ent = MitsubishiRemoteClimate(remote_entity="remote.x", name="t", retries=1, repeat_gap=0.0)
+    ent = make_entity()
     sent: list[bytes] = []
 
     async def fake_send(f: bytes) -> None:
@@ -311,24 +308,11 @@ async def econo_checks() -> None:
         check("HEAT: Home Assistant rejects eco", True)
 
 
-def test_install_position_option() -> None:
-    check("install_position unset -> center", normalise_install_position(None) == "center")
-    check("install_position '' -> center", normalise_install_position("") == "center")
-    check("install_position 'middle' -> center", normalise_install_position("middle") == "center")
-    check("install_position 'Right' -> right", normalise_install_position("Right") == "right")
-    try:
-        normalise_install_position("ceiling")
-        check("install_position rejects other text", False, "no error raised")
-    except ValueError:
-        check("install_position rejects other text", True)
-
-
 def main() -> int:
     test_captures()
     test_fields()
     test_rules()
     test_modulate()
-    test_install_position_option()
     asyncio.run(entity_checks())
     asyncio.run(econo_checks())
 

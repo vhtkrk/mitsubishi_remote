@@ -1,29 +1,32 @@
 """Regression tests for the i-see / clean / plasma switch entities.
 
 Covers the three feature bits, the climate entity's ownership of them, the
-`async_load_platform` hand-off that creates the switches, restoration (which
-must never transmit), and rule R4: i-see off cancels an AREA choice.
+switch platform setup, the names and icons, restoration (which must never
+transmit), and rule R4: i-see off cancels an AREA choice.
 
-Run with:
-    uv run --python 3.13 --with 'homeassistant==2025.1.4' python tests/verify_features.py
+The climate entity here records its frames instead of sending them.
+verify_integration.py checks the real transport.
 """
 
 from __future__ import annotations
 
 import asyncio
-import sys
 from datetime import time
+import json
 from pathlib import Path
+import sys
+from types import SimpleNamespace
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 
+from custom_components.mitsubishi_remote import switch as switch_mod  # noqa: E402
 from custom_components.mitsubishi_remote.climate import (  # noqa: E402
     MitsubishiRemoteClimate,
 )
 from custom_components.mitsubishi_remote.const import (  # noqa: E402
-    DATA_SWITCHES,
+    DOMAIN,
     FEATURE_DEFAULTS,
-    FEATURE_KEYS,
 )
 from custom_components.mitsubishi_remote.mitsubishi_protocol import (  # noqa: E402
     Area,
@@ -33,11 +36,10 @@ from custom_components.mitsubishi_remote.mitsubishi_protocol import (  # noqa: E
     build_frame,
 )
 from custom_components.mitsubishi_remote.switch import (  # noqa: E402
-    FEATURES,
     MitsubishiFeatureSwitch,
-    feature_switches_for,
 )
 
+COMPONENT = ROOT / "custom_components" / "mitsubishi_remote"
 RESULTS: list[tuple[bool, str]] = []
 
 
@@ -74,49 +76,26 @@ class FakeState:
         self.attributes: dict = {}
 
 
-class FakeServices:
-    def __init__(self) -> None:
-        self.calls: list[tuple] = []
-        self.registered: dict[tuple[str, str], object] = {}
-
-    async def async_call(self, domain, service, data, blocking=False):
-        self.calls.append((domain, service, data))
-
-    def has_service(self, domain, service) -> bool:
-        return (domain, service) in self.registered
-
-    def async_register(self, domain, service, handler) -> None:
-        self.registered[(domain, service)] = handler
-
-
-class FakeHass:
-    def __init__(self) -> None:
-        self.services = FakeServices()
-        self.data: dict = {}
-        self.created: list = []
-
-    def async_create_task(self, coro):
-        self.created.append(coro)
-        coro.close()
-
-
 def make_climate(**kw) -> MitsubishiRemoteClimate:
+    """A climate entity that is "in Home Assistant" and records frames in `sent`."""
     entity = MitsubishiRemoteClimate(
-        remote_entity="remote.blaster",
-        name="Study AC",
-        retries=1,
-        repeat_gap=0.0,
-        **kw,
+        unique_id="study", name="Study AC", transmitter="remote.blaster", **kw
     )
-    entity.hass = FakeHass()
+    entity.hass = SimpleNamespace()  # the switches only check it for None
     entity.async_write_ha_state = lambda *a, **k: None  # type: ignore[assignment]
     entity.entity_id = "climate.study_ac"
+    entity.sent = []
+
+    async def fake_send(frame: bytes) -> None:
+        entity.sent.append(frame)
+
+    entity._send = fake_send  # type: ignore[assignment]
     return entity
 
 
 def make_switch(climate, key, last_state=None) -> MitsubishiFeatureSwitch:
     sw = MitsubishiFeatureSwitch(climate, key)
-    sw.hass = FakeHass()
+    sw.hass = SimpleNamespace()
     sw.async_write_ha_state = lambda *a, **k: None  # type: ignore[assignment]
     sw.entity_id = f"switch.study_ac_{key}"
 
@@ -128,20 +107,6 @@ def make_switch(climate, key, last_state=None) -> MitsubishiFeatureSwitch:
 
     sw.async_get_last_state = _last_state  # type: ignore[assignment]
     return sw
-
-
-def frames_sent(climate) -> list:
-    return [c[2]["command"] for c in climate.hass.services.calls]
-
-
-def decode_first_frame(payload: str) -> bytes:
-    """Turn a `raw:` pulse list back into the bytes of its first frame."""
-    pulses = [int(p) for p in payload.removeprefix("raw:").split(",")]
-    bits = pulses[2:]  # skip HDR_MARK, HDR_SPACE
-    frame = bytearray()
-    for i in range(0, 18 * 16, 16):
-        frame.append(sum((bits[i + b * 2 + 1] > 800) << b for b in range(8)))
-    return bytes(frame)
 
 
 # --- tests -----------------------------------------------------------------
@@ -192,36 +157,50 @@ def test_climate_owns_features() -> None:
 
     frame = climate._current_code()
     check("default frame carries all three bits on",
-          (frame[6] & 0x40) and (frame[14] & 0x04) and (frame[15] & 0x40),
+          bool((frame[6] & 0x40) and (frame[14] & 0x04) and (frame[15] & 0x40)),
           frame.hex())
 
     climate.feature_states["clean"] = False
     frame = climate._current_code()
     check("clearing clean drops b14 bit2", frame[14] & 0x04 == 0)
-    check("clearing clean leaves i-see/plasma", (frame[6] & 0x40) and (frame[15] & 0x40))
+    check("clearing clean leaves i-see/plasma", bool((frame[6] & 0x40) and (frame[15] & 0x40)))
 
 
 def test_switch_entities() -> None:
     climate = make_climate()
-    switches = feature_switches_for(climate)
-    check("three switches created", len(switches) == 3, str(len(switches)))
-    check("switch keys match FEATURE_KEYS",
-          [s._feature for s in switches] == FEATURE_KEYS)
-    check("switch names start with the climate name",
-          [s.name for s in switches] == ["Study AC I-See", "Study AC Clean", "Study AC Plasma"],
-          str([s.name for s in switches]))
-    check("unique ids are stable",
-          [s.unique_id for s in switches] == [
-              "mitsubishi_remote_remote_blaster_isee",
-              "mitsubishi_remote_remote_blaster_clean",
-              "mitsubishi_remote_remote_blaster_plasma",
-          ], str([s.unique_id for s in switches]))
+    switches = [MitsubishiFeatureSwitch(climate, key) for key in FEATURE_DEFAULTS]
+    check("switch keys", [s._feature for s in switches] == ["isee", "clean", "plasma"])
+    check("names come from the translation keys",
+          all(s.has_entity_name and s.translation_key == s._feature for s in switches))
+    check("unique ids come from the climate unique id",
+          [s.unique_id for s in switches] == ["study_isee", "study_clean", "study_plasma"],
+          str([s.unique_id for s in switches]))
+    check("climate entity and switches share one device",
+          climate.device_info["identifiers"] == {(DOMAIN, "study")}
+          and all(s.device_info["identifiers"] == {(DOMAIN, "study")} for s in switches))
+    check("climate entity: the device name is its name",
+          climate.has_entity_name and climate.name is None
+          and climate.device_info["name"] == "Study AC")
     check("switch inherits current state",
           all(s.is_on == FEATURE_DEFAULTS[s._feature] for s in switches))
 
-    # Every switch must declare an icon, or the card shows a blank dot.
-    for sw in switches:
-        check(f"{sw._feature} has an icon", bool(sw.icon), str(sw.icon))
+    # Every switch needs a name and an icon, or the card shows a blank dot.
+    names = json.loads((COMPONENT / "translations" / "en.json").read_text())["entity"]["switch"]
+    icons = json.loads((COMPONENT / "icons.json").read_text())["entity"]["switch"]
+    for key in FEATURE_DEFAULTS:
+        check(f"{key} has a name and an icon",
+              bool(names[key]["name"]) and icons[key]["default"].startswith("mdi:"))
+
+
+def test_switch_setup_entry() -> None:
+    """The switch platform adds one switch per feature for the entry's climate entity."""
+    climate = make_climate()
+    added: list = []
+    asyncio.run(switch_mod.async_setup_entry(
+        None, SimpleNamespace(runtime_data=climate), lambda entities: added.extend(entities)
+    ))
+    check("switch platform adds three switches for the climate entity",
+          len(added) == 3 and all(s._climate is climate for s in added), str(added))
 
 
 def test_switch_transmits() -> None:
@@ -235,24 +214,21 @@ async def _switch_transmits() -> None:
     await sw.async_added_to_hass()
 
     await sw.async_turn_off()
-    sent = frames_sent(climate)
-    check("turn_off transmits one frame", len(sent) == 1, str(len(sent)))
+    check("turn_off transmits one frame", len(climate.sent) == 1, str(len(climate.sent)))
     check("switch reports off", sw.is_on is False)
     check("climate feature state updated", climate.feature_states["clean"] is False)
 
     # No-op toggles must not spam the blaster.
     await sw.async_turn_off()
-    check("repeated turn_off sends nothing", len(frames_sent(climate)) == 1,
-          str(len(frames_sent(climate))))
+    check("repeated turn_off sends nothing", len(climate.sent) == 1, str(len(climate.sent)))
 
     await sw.async_turn_on()
-    check("turn_on transmits again", len(frames_sent(climate)) == 2)
+    check("turn_on transmits again", len(climate.sent) == 2)
 
     # While the unit is off, a switch must not transmit (it would power it on).
     climate._power = False
     await sw.async_turn_off()
-    check("no transmission while unit is off", len(frames_sent(climate)) == 2,
-          str(len(frames_sent(climate))))
+    check("no transmission while unit is off", len(climate.sent) == 2, str(len(climate.sent)))
     check("state still updates while off", sw.is_on is False)
 
 
@@ -268,62 +244,12 @@ async def _switch_restore() -> None:
 
     check("restored switch reports off", sw.is_on is False)
     check("restore writes through to climate", climate.feature_states["plasma"] is False)
-    check("restore transmits nothing", frames_sent(climate) == [],
-          str(frames_sent(climate)))
+    check("restore transmits nothing", climate.sent == [], str(climate.sent))
 
     sw2 = make_switch(climate, "isee", last_state=None)
     await sw2.async_added_to_hass()
     check("no history falls back to climate default", sw2.is_on is True)
-    check("no-history restore transmits nothing",
-          frames_sent(climate) == [], str(frames_sent(climate)))
-
-
-def test_switch_platform_handoff() -> None:
-    """The climate platform must load the switch platform with discovery info."""
-    from custom_components.mitsubishi_remote import climate as climate_mod
-
-    climate = make_climate()
-    hass = FakeHass()
-    hass.data = {}
-    added: list = []
-
-    asyncio.run(
-        climate_mod.async_setup_platform(
-            hass,
-            {"remote_entity": "remote.blaster", "name": "Study AC"},
-            lambda entities, update_before_add=False: added.extend(entities),
-            None,
-        )
-    )
-    check("climate platform adds one entity", len(added) == 1, str(added))
-    check("switch platform load scheduled", len(hass.created) == 1,
-          str(len(hass.created)))
-
-    # Now run the switch platform the way HA would, after the task is created.
-    from custom_components.mitsubishi_remote import switch as switch_mod
-
-    entities: list = []
-    asyncio.run(
-        switch_mod.async_setup_platform(
-            hass,
-            {},
-            lambda ents, update_before_add=False: entities.extend(ents),
-            {"climate": added[0]},
-        )
-    )
-    check("switch platform creates three entities", len(entities) == 3,
-          str(len(entities)))
-    check("switches stored under their own key (hass.data[DOMAIN] is a list)",
-          len(hass.data.get(DATA_SWITCHES, {})) == 3, str(hass.data.keys()))
-    check("switches attached to the same climate entity",
-          all(e._climate is added[0] for e in entities))
-
-    # And a missing discovery info must not explode.
-    try:
-        asyncio.run(switch_mod.async_setup_platform(hass, {}, lambda e, **k: None, None))
-        check("switch platform tolerates missing discovery info", True)
-    except Exception as exc:  # pragma: no cover
-        check("switch platform tolerates missing discovery info", False, repr(exc))
+    check("no-history restore transmits nothing", climate.sent == [], str(climate.sent))
 
 
 def test_force_send_includes_features() -> None:
@@ -336,13 +262,12 @@ async def _force_send() -> None:
     await climate.async_send_command(
         hvac_mode="cool", temperature=24, fan_mode="auto", power=True
     )
-    sent = frames_sent(climate)
-    check("force_send transmitted", len(sent) == 1, str(len(sent)))
-    frame = decode_first_frame(sent[0])
+    check("force_send transmitted", len(climate.sent) == 1, str(len(climate.sent)))
+    frame = climate.sent[0]
     check("force_send byte15 has plasma cleared", frame[15] & 0x40 == 0,
-          f"b15 {frame[15]:#04x} frame {bytes(frame).hex()}")
+          f"b15 {frame[15]:#04x} frame {frame.hex()}")
     check("force_send still carries i-see and clean",
-          (frame[6] & 0x40) and (frame[14] & 0x04),
+          bool((frame[6] & 0x40) and (frame[14] & 0x04)),
           f"b6 {frame[6]:#04x} b14 {frame[14]:#04x}")
 
 
@@ -360,7 +285,7 @@ async def _isee_off_cancels_area() -> None:
     await sw.async_turn_off()
     check("i-see switch off -> climate falls back to WIDE_VANE center (R4, R5)",
           climate.swing_horizontal_mode == "center", climate.swing_horizontal_mode)
-    frame = decode_first_frame(frames_sent(climate)[-1])
+    frame = climate.sent[-1]
     check("frame: ISEE 0, AREA OFF, WIDE_VANE CENTER",
           frame[6] & 0x40 == 0 and frame[13] & 0xC0 == 0 and frame[8] & 0xF0 == 0x30,
           frame.hex(" "))
@@ -382,7 +307,7 @@ async def _isee_restore_updates_climate() -> None:
     check("restored i-see off: climate state written again", len(written) == 1, str(written))
     check("restored i-see off: the written list has no AREA choice",
           bool(written) and "area_auto" not in written[-1], str(written))
-    check("restored i-see off: no IR", frames_sent(climate) == [])
+    check("restored i-see off: no IR", climate.sent == [])
 
     # A climate entity that Home Assistant has not added yet has hass = None.
     # Its own first state write includes the restored value.
@@ -402,9 +327,9 @@ def main() -> int:
     test_byte15_only_plasma()
     test_climate_owns_features()
     test_switch_entities()
+    test_switch_setup_entry()
     test_switch_transmits()
     test_switch_restore()
-    test_switch_platform_handoff()
     test_force_send_includes_features()
     test_isee_off_cancels_area()
     test_isee_restore_updates_climate()

@@ -1,38 +1,87 @@
-"""Mitsubishi MSZ-FD AC control through an existing Home Assistant remote or infrared entity.
+"""Mitsubishi MSZ-FD AC control through an IR transmitter in Home Assistant.
 
-This is a YAML `climate` platform:
+Add the integration in Settings → Devices & services. Each config entry is one
+AC. The entry `data` holds the IR transmitter: an infrared entity or a
+LocalTuyaIR remote entity. The flow stores its entity registry ID, so the
+integration keeps working when someone renames the transmitter entity. The
+entry `options` hold the install position, the retries and the repeat gap.
 
-    climate:
-      - platform: mitsubishi_remote
-        name: Bedroom AC
-        remote_entity: remote.localtuya_ir
-        retries: 3
-
-The integration encodes Mitsubishi IR frames. It sends them through the
-`remote.send_command` service of a LocalTuyaIR remote entity
-(`remote_entity`), or through an `infrared` entity (`infrared_entity`, Home
-Assistant 2026.5 or later). It adds a `climate` entity (mode, set
-temperature, fan, airflow, ECONO COOL as the preset eco) and three switches.
-IR_PROTOCOL.md in the repository root describes the frame.
-
-It also registers a debug service:
-
-    mitsubishi_remote.force_send
-        hvac_mode: cool | heat | dry | auto | off
-        temperature: 16..31
-        fan_mode: auto | low | medium | high | super_high
-        power: true | false
-
-Note for maintainers: this file has no `async_setup_platform` and no
-`async_setup`. For a YAML platform, Home Assistant imports `climate.py` and
-calls the `async_setup_platform` in that module. A YAML platform creates no
-config entry, so Home Assistant never uses this file for setup. A service
-registration here would never run, so keep the entity setup and the service
-registration in `climate.py`.
+Each entry gets one device with a climate entity and three switches (I-See,
+Clean, Plasma). The climate entity owns the frame state and the transport, so
+this module creates it and keeps it in `entry.runtime_data`. Both platforms
+read it from there. IR_PROTOCOL.md in the repository root describes the frame.
 """
 
 from __future__ import annotations
 
-__all__ = ["DOMAIN"]
+import probatio
 
-from .const import DOMAIN
+from homeassistant.const import ATTR_TEMPERATURE, Platform
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv, service
+from homeassistant.helpers.typing import ConfigType
+
+from .climate import (
+    FAN_MODES,
+    HVAC_MODES,
+    MitsubishiConfigEntry,
+    MitsubishiRemoteClimate,
+)
+from .const import (
+    CONF_INSTALL_POSITION,
+    CONF_REPEAT_GAP,
+    CONF_RETRIES,
+    CONF_TRANSMITTER,
+    DEFAULT_MAX_TEMP,
+    DEFAULT_MIN_TEMP,
+    DOMAIN,
+    SERVICE_FORCE_SEND,
+)
+
+PLATFORMS = [Platform.CLIMATE, Platform.SWITCH]
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+FORCE_SEND_SCHEMA = {
+    probatio.Required("hvac_mode"): probatio.In(HVAC_MODES),
+    probatio.Optional(ATTR_TEMPERATURE, default=24): probatio.All(
+        probatio.Coerce(int), probatio.Range(min=DEFAULT_MIN_TEMP, max=DEFAULT_MAX_TEMP)
+    ),
+    probatio.Optional("fan_mode", default="auto"): probatio.In(FAN_MODES),
+    probatio.Optional("power", default=True): cv.boolean,
+}
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the debug action `mitsubishi_remote.force_send`.
+
+    It sends one frame to each climate entity in its target and changes no
+    entity state.
+    """
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        SERVICE_FORCE_SEND,
+        entity_domain=Platform.CLIMATE,
+        schema=FORCE_SEND_SCHEMA,
+        func="async_send_command",
+    )
+    return True
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: MitsubishiConfigEntry) -> bool:
+    """Set up one AC: its climate entity and its three switches."""
+    entry.runtime_data = MitsubishiRemoteClimate(
+        unique_id=entry.entry_id,
+        name=entry.title,
+        transmitter=entry.data[CONF_TRANSMITTER],
+        retries=entry.options[CONF_RETRIES],
+        repeat_gap=entry.options[CONF_REPEAT_GAP],
+        install_position=entry.options[CONF_INSTALL_POSITION],
+    )
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: MitsubishiConfigEntry) -> bool:
+    """Unload one AC."""
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)

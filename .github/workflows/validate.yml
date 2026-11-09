@@ -13,16 +13,13 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v7
-      - name: Run test suites
+      - name: Run test suites on Home Assistant 2026.10
         run: |
           for t in tests/verify_*.py; do
             echo "== $t =="
-            uv run --python 3.13 --with 'homeassistant==2025.1.4' python "$t"
+            uv run --python 3.14 --with 'homeassistant==2026.10.4' \
+              --with 'infrared-protocols==10.1.0' python "$t"
           done
-      - name: Run the infrared test on Home Assistant 2026.10
-        run: >-
-          uv run --python 3.14 --with 'homeassistant==2026.10.4'
-          --with 'infrared-protocols==10.1.0' python tests/verify_infrared.py
 
   hassfest:
     name: hassfest

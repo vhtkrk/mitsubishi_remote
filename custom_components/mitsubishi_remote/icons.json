@@ -40,6 +40,22 @@
           }
         }
       }
+    },
+    "switch": {
+      "isee": {
+        "default": "mdi:motion-sensor"
+      },
+      "clean": {
+        "default": "mdi:vacuum-outline"
+      },
+      "plasma": {
+        "default": "mdi:air-purifier"
+      }
+    }
+  },
+  "services": {
+    "force_send": {
+      "service": "mdi:remote"
     }
   }
 }

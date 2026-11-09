@@ -1,4 +1,63 @@
 {
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add a Mitsubishi MSZ-FD AC",
+        "description": "The integration sends the IR frames of the original remote through an IR transmitter that Home Assistant already controls.",
+        "data": {
+          "name": "Name",
+          "transmitter": "IR transmitter",
+          "install_position": "Install position"
+        },
+        "data_description": {
+          "name": "The name of the AC device.",
+          "transmitter": "An infrared entity, or a LocalTuyaIR remote entity.",
+          "install_position": "Where the indoor unit hangs on the wall. Use the position of the slide switch in the battery compartment of the original remote."
+        }
+      },
+      "reconfigure": {
+        "title": "Change the IR transmitter",
+        "data": {
+          "transmitter": "IR transmitter"
+        },
+        "data_description": {
+          "transmitter": "An infrared entity, or a LocalTuyaIR remote entity. The entities of the AC keep their IDs and history."
+        }
+      }
+    },
+    "error": {
+      "invalid_transmitter": "Select an infrared entity or a LocalTuyaIR remote entity.",
+      "transmitter_in_use": "Another AC uses this IR transmitter."
+    },
+    "abort": {
+      "reconfigure_successful": "The IR transmitter is changed."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "install_position": "Install position",
+          "retries": "Sends per command",
+          "repeat_gap": "Gap between sends"
+        },
+        "data_description": {
+          "install_position": "Where the indoor unit hangs on the wall. Use the position of the slide switch in the battery compartment of the original remote.",
+          "retries": "How many times the transmitter sends each frame. Tuya blasters sometimes drop one.",
+          "repeat_gap": "Seconds between the sends."
+        }
+      }
+    }
+  },
+  "selector": {
+    "install_position": {
+      "options": {
+        "left": "Left: a wall less than 50 cm to the left",
+        "center": "Center: more than 50 cm on both sides",
+        "right": "Right: a wall less than 50 cm to the right"
+      }
+    }
+  },
   "entity": {
     "climate": {
       "mitsubishi_ac": {
@@ -43,6 +102,17 @@
             }
           }
         }
+      }
+    },
+    "switch": {
+      "isee": {
+        "name": "I-See"
+      },
+      "clean": {
+        "name": "Clean"
+      },
+      "plasma": {
+        "name": "Plasma"
       }
     }
   }

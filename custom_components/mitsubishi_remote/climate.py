@@ -1,5 +1,6 @@
-"""Climate entity that drives a Mitsubishi MSZ-FD AC through a Home Assistant remote or infrared entity.
+"""Climate entity that drives a Mitsubishi MSZ-FD AC through an IR transmitter.
 
+The transmitter is an infrared entity or a LocalTuyaIR remote entity.
 IR_PROTOCOL.md in the repository root specifies the frame. The rules R1-R13
 that this module follows are in §4 of that document.
 """
@@ -11,6 +12,9 @@ from functools import partial
 import logging
 from typing import Any
 
+from infrared_protocols.commands import Command
+
+from homeassistant.components import infrared
 from homeassistant.components.climate import (
     ATTR_HVAC_MODE,
     PRESET_ECO,
@@ -19,27 +23,23 @@ from homeassistant.components.climate import (
     ClimateEntityFeature,
     HVACMode,
 )
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE, UnitOfTemperature
-from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import ATTR_TEMPERATURE, Platform, UnitOfTemperature
+from homeassistant.core import HomeAssistant, split_entity_id
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.restore_state import RestoredExtraData, RestoreEntity
 
 from .const import (
-    CONF_INFRARED_ENTITY,
-    CONF_INSTALL_POSITION,
-    CONF_NAME,
-    CONF_REMOTE_ENTITY,
-    CONF_REPEAT_GAP,
-    CONF_RETRIES,
     DEFAULT_INSTALL_POSITION,
     DEFAULT_MAX_TEMP,
     DEFAULT_MIN_TEMP,
-    DEFAULT_NAME,
     DEFAULT_REPEAT_GAP,
     DEFAULT_RETRIES,
     DOMAIN,
     FEATURE_DEFAULTS,
-    INSTALL_POSITIONS,
-    SERVICE_FORCE_SEND,
 )
 from .mitsubishi_protocol import (
     CARRIER_HZ,
@@ -61,6 +61,7 @@ HVAC_TO_MODE = {
     HVACMode.DRY: Mode.DRY,
     HVACMode.HEAT: Mode.HEAT,
 }
+HVAC_MODES = [HVACMode.OFF, HVACMode.AUTO, HVACMode.COOL, HVACMode.HEAT, HVACMode.DRY]
 
 # Option values. The frontend finds an icon and a label for each value through
 # the entity's translation_key in icons.json and translations/en.json. Fan
@@ -116,134 +117,28 @@ INSTALL_TO_CODE = {
     "right": InstallPos.RIGHT,
 }
 
-# Values from earlier versions. Home Assistant rejects unknown values in its
-# climate services, so these matter for restored state and force_send only.
-_FAN_ALIASES = {"med": "medium", "mid": "medium"}
-_SWING_ALIASES = {"off": "auto", "on": "swing", "oscillate": "swing", "vertical": "swing"}
-_SWING_HORIZONTAL_ALIASES = {
-    # "off" sent AREA=AUTO with WIDE_VANE=NONE, the same frame as "area_auto".
-    "off": "area_auto",
-    "auto": "area_auto",
-    "on": "swing",
-    "oscillate": "swing",
-    "horizontal": "swing",
-}
-_INSTALL_ALIASES = {"middle": "center"}
+type MitsubishiConfigEntry = ConfigEntry[MitsubishiRemoteClimate]
 
 
-def _normalise(value: Any, valid: dict, aliases: dict[str, str]) -> str | None:
-    """Return the canonical option for a value, or None if it is unknown."""
-    if value is None:
-        return None
-    text = str(value).strip().casefold()
-    text = aliases.get(text, text)
-    return text if text in valid else None
+class MitsubishiCommand(Command):
+    """One transmission from modulate(), as a command for the infrared platform."""
 
+    def __init__(self, timings: list[int]) -> None:
+        super().__init__(modulation=CARRIER_HZ)
+        self._timings = timings
 
-def normalise_fan_mode(value: Any) -> str | None:
-    """Map a fan label (current or legacy) to its canonical value."""
-    return _normalise(value, FAN_TO_CODE, _FAN_ALIASES)
-
-
-def normalise_swing_mode(value: Any) -> str | None:
-    """Map a swing label (current or legacy) to its canonical value."""
-    return _normalise(value, SWING_TO_VANE, _SWING_ALIASES)
-
-
-def normalise_swing_horizontal_mode(value: Any) -> str | None:
-    """Map a horizontal-swing label (current or legacy) to its canonical value."""
-    return _normalise(value, SWING_HORIZONTAL_TO_CODE, _SWING_HORIZONTAL_ALIASES)
-
-
-def normalise_install_position(value: Any) -> str:
-    """Return left, center or right. An empty value means the default (center)."""
-    if value is None or str(value).strip() == "":
-        return DEFAULT_INSTALL_POSITION
-    position = _normalise(value, INSTALL_TO_CODE, _INSTALL_ALIASES)
-    if position is None:
-        raise ValueError(
-            f"install_position must be one of {INSTALL_POSITIONS}, got {value!r}"
-        )
-    return position
-
-
-def _mode_value(mode: Any) -> str | None:
-    """Return the plain string value of an HVACMode (or None)."""
-    if mode is None:
-        return None
-    return mode.value if isinstance(mode, HVACMode) else str(mode)
-
-
-def _infrared_command(timings: list[int]) -> Any:
-    """Wrap a timing list from modulate() as a command for the infrared platform.
-
-    The import is here, so that the module still loads on Home Assistant
-    versions without the infrared platform.
-    """
-    from infrared_protocols.commands import Command
-
-    class MitsubishiCommand(Command):
-        def get_raw_timings(self) -> list[int]:
-            # The platform wants each mark as a positive value and each space
-            # as a negative value. modulate() alternates them, mark first.
-            return [-t if i % 2 else t for i, t in enumerate(timings)]
-
-    return MitsubishiCommand(modulation=CARRIER_HZ)
-
-
-class MitsubishiExtraStoredData(ExtraStoredData):
-    """State that the climate attributes alone cannot carry across restarts.
-
-    Home Assistant only stores `hvac_mode`, so an `off` entity would forget the
-    mode that it returns to (heat/cool/dry/auto). It would also forget the
-    WIDE_VANE position that an AREA choice hides.
-    """
-
-    def __init__(
-        self,
-        *,
-        active_mode: str | None,
-        hvac_mode: str | None,
-        target_temperature: int | None,
-        fan_mode: str | None,
-        swing_mode: str | None,
-        swing_horizontal_mode: str | None = None,
-        last_wide_vane: str | None = None,
-        econo: bool = False,
-    ) -> None:
-        self.active_mode = active_mode
-        self.hvac_mode = hvac_mode
-        self.target_temperature = target_temperature
-        self.fan_mode = fan_mode
-        self.swing_mode = swing_mode
-        self.swing_horizontal_mode = swing_horizontal_mode
-        self.last_wide_vane = last_wide_vane
-        self.econo = econo
-
-    def as_dict(self) -> dict[str, Any]:
-        """Return a JSON-serialisable representation of the state."""
-        return {
-            "active_mode": self.active_mode,
-            "hvac_mode": self.hvac_mode,
-            "target_temperature": self.target_temperature,
-            "fan_mode": self.fan_mode,
-            "swing_mode": self.swing_mode,
-            "swing_horizontal_mode": self.swing_horizontal_mode,
-            "last_wide_vane": self.last_wide_vane,
-            "econo": self.econo,
-        }
+    def get_raw_timings(self) -> list[int]:
+        # The platform wants each mark as a positive value and each space as a
+        # negative value. modulate() alternates them, mark first.
+        return [-t if i % 2 else t for i, t in enumerate(self._timings)]
 
 
 class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
     """A climate entity that encodes Mitsubishi frames and sends them as IR."""
 
-    _attr_hvac_modes = [
-        HVACMode.OFF,
-        HVACMode.AUTO,
-        HVACMode.COOL,
-        HVACMode.HEAT,
-        HVACMode.DRY,
-    ]
+    _attr_has_entity_name = True
+    _attr_name = None  # the entity is the main feature of its device
+    _attr_hvac_modes = HVAC_MODES
     _attr_fan_modes = FAN_MODES
     _attr_swing_modes = SWING_MODES
     _attr_min_temp = DEFAULT_MIN_TEMP
@@ -262,21 +157,29 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
     def __init__(
         self,
         *,
-        remote_entity: str | None = None,
-        infrared_entity: str | None = None,
+        unique_id: str,
         name: str,
-        retries: int,
-        repeat_gap: float,
-        install_position: str | None = DEFAULT_INSTALL_POSITION,
+        transmitter: str,
+        retries: float = DEFAULT_RETRIES,
+        repeat_gap: float = DEFAULT_REPEAT_GAP,
+        install_position: str = DEFAULT_INSTALL_POSITION,
     ) -> None:
-        self._remote_entity = remote_entity
-        self._infrared_entity = infrared_entity
-        transmitter = infrared_entity or remote_entity
-        self._attr_name = name
-        self._attr_unique_id = f"mitsubishi_remote_{transmitter.replace('.', '_')}"
+        """Create the entity for one AC.
+
+        `transmitter` is the entity registry ID of an infrared entity or of a
+        LocalTuyaIR remote entity. An entity ID also works.
+        """
+        self._transmitter = transmitter
         self._retries = max(1, int(retries))
         self._repeat_gap = max(0.0, float(repeat_gap))
-        self._install_position = normalise_install_position(install_position)
+        self._install_pos = INSTALL_TO_CODE[install_position]
+        self._attr_unique_id = unique_id
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, unique_id)},
+            name=name,
+            manufacturer="Mitsubishi Electric",
+            model="MSZ-FD25VA / MSZ-FD35VA",
+        )
 
         self._attr_hvac_mode = HVACMode.OFF
         self._attr_target_temperature = 24
@@ -306,7 +209,7 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
         position applies instead of an AREA choice.
         """
         choice = self._attr_swing_horizontal_mode
-        if choice in AREA_CHOICES and not self._feature("isee"):
+        if choice in AREA_CHOICES and not self.feature_states["isee"]:
             return self._last_wide_vane
         return choice
 
@@ -318,7 +221,7 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
         while i-see is on. Home Assistant rejects a value that is not in the
         list before it calls async_set_swing_horizontal_mode.
         """
-        return SWING_HORIZONTAL_MODES if self._feature("isee") else WIDE_VANE_MODES
+        return SWING_HORIZONTAL_MODES if self.feature_states["isee"] else WIDE_VANE_MODES
 
     @property
     def target_temperature(self) -> int:
@@ -353,25 +256,21 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
             return [PRESET_NONE, PRESET_ECO]
         return [PRESET_NONE]
 
-    def _feature(self, key: str) -> bool:
-        """Return a feature's current state, falling back to its default."""
-        return bool(self.feature_states.get(key, FEATURE_DEFAULTS[key]))
-
     def _current_code(self, **overrides: Any) -> bytes:
         """Encode the current state. `overrides` replace build_frame fields."""
         area, wide_vane = SWING_HORIZONTAL_TO_CODE[self.swing_horizontal_mode]
         fields: dict[str, Any] = {
             "power": self._power,
-            "mode": HVAC_TO_MODE.get(self._active_mode, Mode.COOL),
-            "temperature": self.target_temperature or 24,
-            "fan": FAN_TO_CODE.get(normalise_fan_mode(self.fan_mode), Fan.AUTO),
-            "vane": SWING_TO_VANE.get(normalise_swing_mode(self.swing_mode), Vane.AUTO),
+            "mode": HVAC_TO_MODE[self._active_mode],
+            "temperature": self.target_temperature,
+            "fan": FAN_TO_CODE[self.fan_mode],
+            "vane": SWING_TO_VANE[self.swing_mode],
             "wide_vane": wide_vane,
             "area": area,
-            "isee": self._feature("isee"),
-            "install_pos": INSTALL_TO_CODE[self._install_position],
-            "clean": self._feature("clean"),
-            "plasma": self._feature("plasma"),
+            "isee": self.feature_states["isee"],
+            "install_pos": self._install_pos,
+            "clean": self.feature_states["clean"],
+            "plasma": self.feature_states["plasma"],
             "econo_cool": self._econo,
         }
         fields.update(overrides)
@@ -410,35 +309,36 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
         fan_mode: str,
         power: bool = True,
     ) -> None:
-        """Encode and send a frame for the debug service.
+        """Encode and send one frame for the force_send action. Change no state.
 
         VANE is AUTO and ECONO COOL is off. The other fields keep the entity's
         current state.
         """
-        power = power and hvac_mode != HVACMode.OFF
-        mode = HVAC_TO_MODE.get(hvac_mode, HVAC_TO_MODE.get(self._active_mode, Mode.COOL))
         frame = self._current_code(
-            power=power,
-            mode=mode,
+            power=power and hvac_mode != HVACMode.OFF,
+            mode=HVAC_TO_MODE.get(hvac_mode, HVAC_TO_MODE[self._active_mode]),
             temperature=temperature,
-            fan=FAN_TO_CODE.get(normalise_fan_mode(fan_mode), Fan.AUTO),
+            fan=FAN_TO_CODE[fan_mode],
             vane=Vane.AUTO,
             econo_cool=False,
         )
         await self._send(frame)
 
     async def _send(self, frame: bytes) -> None:
+        """Send one frame through the transmitter, `retries` times."""
+        # The stored registry ID follows a rename of the transmitter entity.
+        entity_id = er.async_resolve_entity_id(er.async_get(self.hass), self._transmitter)
+        if entity_id is None:
+            raise HomeAssistantError(
+                "The IR transmitter entity no longer exists. Reconfigure the integration."
+            )
         timings = modulate(frame)
-        if self._infrared_entity:
-            # Home Assistant 2026.5 or later. Import here, so that older
-            # versions can still use remote_entity.
-            from homeassistant.components import infrared
-
+        if split_entity_id(entity_id)[0] == Platform.INFRARED:
             send = partial(
                 infrared.async_send_command,
                 self.hass,
-                self._infrared_entity,
-                _infrared_command(timings),
+                entity_id,
+                MitsubishiCommand(timings),
                 context=self._context,
             )
         else:
@@ -446,12 +346,9 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
             # protocol, so the frame goes out as a raw timing list.
             send = partial(
                 self.hass.services.async_call,
-                "remote",
+                Platform.REMOTE,
                 "send_command",
-                {
-                    "entity_id": self._remote_entity,
-                    "command": "raw:" + ",".join(map(str, timings)),
-                },
+                {"entity_id": entity_id, "command": "raw:" + ",".join(map(str, timings))},
                 blocking=True,
             )
 
@@ -522,18 +419,14 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
         self.async_write_ha_state()
 
     async def async_set_fan_mode(self, fan_mode: str) -> None:
-        self._attr_fan_mode = normalise_fan_mode(fan_mode) or "auto"
-        if self._power:
-            await self._send(self._current_code())
-        self.async_write_ha_state()
+        self._attr_fan_mode = fan_mode
+        await self.async_send_current_state()
 
     async def async_set_swing_mode(self, swing_mode: str) -> None:
         """Set VANE (up/down airflow). Rule R6: a VANE change ends ECONO COOL."""
-        self._attr_swing_mode = normalise_swing_mode(swing_mode) or "auto"
+        self._attr_swing_mode = swing_mode
         self._econo = False
-        if self._power:
-            await self._send(self._current_code())
-        self.async_write_ha_state()
+        await self.async_send_current_state()
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Turn ECONO COOL on (eco) or off (none).
@@ -546,89 +439,63 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
 
     async def async_set_swing_horizontal_mode(self, swing_horizontal_mode: str) -> None:
         """Set AREA or WIDE_VANE (left/right airflow)."""
-        choice = (
-            normalise_swing_horizontal_mode(swing_horizontal_mode)
-            or self.swing_horizontal_mode
-        )
-        if choice not in AREA_CHOICES:
-            self._last_wide_vane = choice
-        self._attr_swing_horizontal_mode = choice
-        if self._power:
-            await self._send(self._current_code())
-        self.async_write_ha_state()
+        if swing_horizontal_mode not in AREA_CHOICES:
+            self._last_wide_vane = swing_horizontal_mode
+        self._attr_swing_horizontal_mode = swing_horizontal_mode
+        await self.async_send_current_state()
 
     # -- state restoration -------------------------------------------------
 
     @property
-    def extra_restore_state_data(self) -> MitsubishiExtraStoredData:
-        """Return the state that the climate attributes cannot express."""
-        return MitsubishiExtraStoredData(
-            active_mode=_mode_value(self._active_mode),
-            hvac_mode=_mode_value(self._attr_hvac_mode),
-            target_temperature=self._attr_target_temperature,
-            fan_mode=self._attr_fan_mode,
-            swing_mode=self._attr_swing_mode,
-            swing_horizontal_mode=self._attr_swing_horizontal_mode,
-            last_wide_vane=self._last_wide_vane,
-            econo=self._econo,
+    def extra_restore_state_data(self) -> RestoredExtraData:
+        """Return the state that the climate attributes cannot express.
+
+        Home Assistant stores only the shown values. An `off` entity would
+        forget the mode that it returns to, ECONO COOL would hide the set
+        temperature and VANE from before, and an AREA choice would hide the
+        last WIDE_VANE position.
+        """
+        return RestoredExtraData(
+            {
+                "active_mode": str(self._active_mode),
+                "hvac_mode": str(self._attr_hvac_mode),
+                "target_temperature": self._attr_target_temperature,
+                "fan_mode": self._attr_fan_mode,
+                "swing_mode": self._attr_swing_mode,
+                "swing_horizontal_mode": self._attr_swing_horizontal_mode,
+                "last_wide_vane": self._last_wide_vane,
+                "econo": self._econo,
+            }
         )
 
     async def async_added_to_hass(self) -> None:
-        """Restore the last known state after a restart. Send no IR."""
+        """Restore the last known state after a restart or a reload. Send no IR.
+
+        Each stored value must be valid. A bad value keeps the default.
+        """
         await super().async_added_to_hass()
-
-        extra = await self.async_get_last_extra_data()
-        last_state = await self.async_get_last_state()
-
-        if extra is None and last_state is None:
-            _LOGGER.debug("%s: no previous state, keeping defaults", self.entity_id)
+        if (extra := await self.async_get_last_extra_data()) is None:
             return
-
-        stored = extra.as_dict() if extra is not None else {}
-        attrs = last_state.attributes if last_state is not None else {}
-        prev_state = last_state.state if last_state is not None else None
+        stored = extra.as_dict()
 
         if (active := stored.get("active_mode")) in HVAC_TO_MODE:
             self._active_mode = HVACMode(active)
-        # Rule R6: ECONO COOL only with COOL as the mode.
-        self._econo = stored.get("econo") is True and self._active_mode == HVACMode.COOL
-
-        mode = stored.get("hvac_mode", prev_state)
-        if mode in self._attr_hvac_modes:
+        if (mode := stored.get("hvac_mode")) in HVAC_MODES:
             self._attr_hvac_mode = HVACMode(mode)
             self._power = self._attr_hvac_mode != HVACMode.OFF
-
-        temp = stored.get("target_temperature", attrs.get(ATTR_TEMPERATURE))
-        if temp is not None:
-            try:
-                temp = int(round(float(temp)))
-            except (TypeError, ValueError):
-                pass
-            else:
-                self._attr_target_temperature = max(
-                    DEFAULT_MIN_TEMP, min(DEFAULT_MAX_TEMP, temp)
-                )
-
-        # Normalise instead of comparing with the option lists: older versions
-        # stored values such as "High", "on" and "off".
-        if fan := normalise_fan_mode(stored.get("fan_mode", attrs.get("fan_mode"))):
+        temp = stored.get("target_temperature")
+        if type(temp) is int and DEFAULT_MIN_TEMP <= temp <= DEFAULT_MAX_TEMP:
+            self._attr_target_temperature = temp
+        if (fan := stored.get("fan_mode")) in FAN_TO_CODE:
             self._attr_fan_mode = fan
-
-        if swing := normalise_swing_mode(
-            stored.get("swing_mode", attrs.get("swing_mode"))
-        ):
+        if (swing := stored.get("swing_mode")) in SWING_TO_VANE:
             self._attr_swing_mode = swing
-
-        if swing_h := normalise_swing_horizontal_mode(
-            stored.get("swing_horizontal_mode", attrs.get("swing_horizontal_mode"))
-        ):
+        if (swing_h := stored.get("swing_horizontal_mode")) in SWING_HORIZONTAL_TO_CODE:
             self._attr_swing_horizontal_mode = swing_h
-
-        last_wide = normalise_swing_horizontal_mode(stored.get("last_wide_vane"))
-        if last_wide and last_wide not in AREA_CHOICES:
+        if (last_wide := stored.get("last_wide_vane")) in WIDE_VANE_MODES:
             self._last_wide_vane = last_wide
-        elif swing_h and swing_h not in AREA_CHOICES:
-            self._last_wide_vane = swing_h
+        # Rule R6: ECONO COOL only with COOL as the mode.
+        self._econo = stored.get("econo") is True and self._active_mode == HVACMode.COOL
 
         # No IR here. The link is one-way, so a transmission at startup would
         # undo any change made with the handheld remote while HA was down.
@@ -645,92 +512,10 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
         )
 
 
-async def _async_register_force_send(hass) -> None:
-    """Register `mitsubishi_remote.force_send` once.
-
-    Home Assistant calls `async_setup_platform` in this file for a YAML
-    platform, so the service is registered here. The `has_service` guard
-    keeps a YAML reload from registering it twice.
-    """
-    if hass.services.has_service(DOMAIN, SERVICE_FORCE_SEND):
-        return
-
-    async def async_force_send(call) -> None:
-        data = dict(call.data)
-        entity_ids = data.get(ATTR_ENTITY_ID)
-        if isinstance(entity_ids, str):
-            entity_ids = [entity_ids]
-
-        # A YAML reload appends a new entity object without removing the old
-        # one. Keep only the newest object per entity_id, so that each call
-        # sends one command.
-        newest: dict[str, Any] = {}
-        for entity in hass.data.get(DOMAIN, []):
-            newest[entity.entity_id] = entity
-
-        targets = [
-            entity
-            for entity_id, entity in newest.items()
-            if entity_id and (not entity_ids or entity_id in entity_ids)
-        ]
-        if not targets:
-            _LOGGER.warning(
-                "%s: no matching mitsubishi_remote climate entity for %s",
-                SERVICE_FORCE_SEND,
-                entity_ids or "(any)",
-            )
-            return
-
-        for entity in targets:
-            await entity.async_send_command(
-                hvac_mode=data.get("hvac_mode", "cool"),
-                temperature=int(data.get("temperature", 24)),
-                fan_mode=data.get("fan_mode", "auto"),
-                power=bool(data.get("power", True)),
-            )
-
-    hass.services.async_register(DOMAIN, SERVICE_FORCE_SEND, async_force_send)
-    _LOGGER.debug("Registered service %s.%s", DOMAIN, SERVICE_FORCE_SEND)
-
-
-async def async_setup_platform(
-    hass,
-    config,
-    async_add_entities,
-    discovery_info=None,
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: MitsubishiConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the Mitsubishi climate platform from a YAML `climate:` block."""
-    from homeassistant.helpers.discovery import async_load_platform
-
-    remote_entity = config.get(CONF_REMOTE_ENTITY)
-    infrared_entity = config.get(CONF_INFRARED_ENTITY)
-    if bool(remote_entity) == bool(infrared_entity):
-        _LOGGER.error(
-            "%s: set exactly one of %s and %s",
-            DOMAIN,
-            CONF_REMOTE_ENTITY,
-            CONF_INFRARED_ENTITY,
-        )
-        return
-
-    entity = MitsubishiRemoteClimate(
-        remote_entity=remote_entity,
-        infrared_entity=infrared_entity,
-        name=config.get(CONF_NAME, DEFAULT_NAME),
-        retries=config.get(CONF_RETRIES, DEFAULT_RETRIES),
-        repeat_gap=config.get(CONF_REPEAT_GAP, DEFAULT_REPEAT_GAP),
-        install_position=config.get(CONF_INSTALL_POSITION, DEFAULT_INSTALL_POSITION),
-    )
-    # The feature switches belong to this entity, so this platform creates
-    # them. `switch:` has no YAML entry of its own.
-    hass.async_create_task(
-        async_load_platform(hass, "switch", DOMAIN, {"climate": entity}, config)
-    )
-
-    # Keep a reference for the domain service. Do not de-duplicate here: the
-    # entity_id is still `unknown.unknown` at this point. The service removes
-    # stale objects by entity_id when it runs.
-    hass.data.setdefault(DOMAIN, []).append(entity)
-    async_add_entities([entity], update_before_add=False)
-
-    await _async_register_force_send(hass)
+    """Add the climate entity that __init__.py created for the config entry."""
+    async_add_entities([entry.runtime_data])
