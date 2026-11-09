@@ -412,7 +412,7 @@ footer p { margin: 0 0 6px; }
           <label class="toggle" data-ctl="plasma" data-fields="plasma"><span>Plasma<small>byte 15 bit 6</small></span><input type="checkbox" role="switch" id="plasma"></label>
           <label class="toggle" data-ctl="econo" data-fields="econo"><span>Econo cool<small>byte 14 bit 5</small></span><input type="checkbox" role="switch" id="econo"></label>
         </div>
-        <p class="hint" id="econoHint">Econo cool works only in COOL (R6).</p>
+        <p class="hint" id="econoHint">Econo cool works only in COOL. It sets VANE to swing and the temperature 2 °C higher (R6).</p>
       </div>
 
       <fieldset class="ctl" data-ctl="install" data-fields="install">
@@ -520,15 +520,21 @@ footer p { margin: 0 0 6px; }
   const toUnits = (t) => { const [h, m] = t.split(":").map(Number); return h * 6 + Math.floor(m / 10); };
   const fromUnits = (u) => String(Math.floor(u / 6)).padStart(2, "0") + ":" + String((u % 6) * 10).padStart(2, "0");
 
+  // Econo cool shows and sends VANE = SWING and the set temperature 2 °C higher, as the
+  // remote display does (§3.10, R6). The state keeps the values from before econo cool.
+  const ECONO_RAISE = 2;
+  const shownTemp = (s) => (s.econo ? Math.min(s.temp + ECONO_RAISE, 31) : s.temp);
+  const shownVane = (s) => (s.econo ? "SWING" : s.vane);
+
   function encode(s) {
     const timer = (s.onTimer != null ? 0b101 : 0) | (s.offTimer != null ? 0b011 : 0);
     const f = [
       ...HEADER,
       s.power ? 0x20 : 0x00,
       (s.isee ? 0x40 : 0) | (MODES[s.mode] << 3),
-      s.temp - 16,
+      shownTemp(s) - 16,
       (WIDES[s.wide] << 4) | MODE2[s.mode],
-      0x40 | (VANES[s.vane] << 3) | FANS[s.fan],
+      0x40 | (VANES[shownVane(s)] << 3) | FANS[s.fan],
       toUnits(s.clock),
       s.offTimer != null ? toUnits(s.offTimer) : 0,
       s.onTimer != null ? toUnits(s.onTimer) : 0,
@@ -573,17 +579,23 @@ footer p { margin: 0 0 6px; }
     const area = invert(AREAS)[b[13] >> 6];
     if ((area === "OFF") === (wide === "NONE")) warn.push("AREA and WIDE_VANE break rule R3.");
     if (area !== "OFF" && !(b[6] & 0x40)) warn.push("AREA is set without i-see (R4).");
-    if ((b[14] & 0x20) && mode !== "COOL") warn.push("ECONO COOL is set outside COOL (R6).");
+    const econo = !!(b[14] & 0x20), temp = (b[7] & 0x0F) + 16;
+    if (econo && mode !== "COOL") warn.push("ECONO COOL is set outside COOL (R6).");
+    if (econo && vane !== "SWING") warn.push("ECONO COOL is set, but VANE is not SWING (R6).");
+    if (econo && temp < 16 + ECONO_RAISE) warn.push("ECONO COOL is set, but TEMP is below 18 °C (R6).");
     const t = b[13] & 7;
     return {
       warn,
+      // With econo cool, the state keeps TEMP - 2 °C. The frame does not carry the VANE from
+      // before econo cool, so the state keeps the VANE of the frame.
       state: {
-        power: !!(b[5] & 0x20), mode, isee: !!(b[6] & 0x40), temp: (b[7] & 0x0F) + 16,
+        power: !!(b[5] & 0x20), mode, isee: !!(b[6] & 0x40),
+        temp: econo ? Math.max(16, temp - ECONO_RAISE) : temp,
         wide: (area !== "OFF") ? "NONE" : (wide === "NONE" ? "CENTER" : wide),
         lastWide: wide === "NONE" ? "CENTER" : wide,
         vane, fan, clock: fromUnits(b[10]),
         offTimer: (t & 2) ? fromUnits(b[11]) : null, onTimer: (t & 4) ? fromUnits(b[12]) : null,
-        area, install, clean: !!(b[14] & 0x04), econo: !!(b[14] & 0x20), plasma: !!(b[15] & 0x40),
+        area, install, clean: !!(b[14] & 0x04), econo, plasma: !!(b[15] & 0x40),
       },
     };
   }
@@ -628,8 +640,8 @@ footer p { margin: 0 0 6px; }
       values: "OFF 00 · LEFT 01 · AUTO 10 · RIGHT 11", desc: "i-see area control. It needs i-see (R4) and excludes WIDE_VANE (R3).", fmt: (v) => invert(AREAS)[v] },
     timer: { name: "TIMER", byte: 13, mask: 0x07, group: "time", sec: "§3.9", ev: "WEAK", evText: "No timer capture exists.",
       values: "000 none · 101 ON · 011 OFF · 111 both", desc: "Bit 2 = ON timer, bit 1 = OFF timer, bit 0 = any timer (R7).", fmt: (v) => TIMERS[v] },
-    econo: { name: "ECONO_COOL", byte: 14, mask: 0x20, group: "feat", sec: "§3.10", ev: "STRONG", evText: "No MSZ-FD capture. One MSZ-FD source and two other-model sources agree.",
-      values: "1 = on", desc: "Econo cool. COOL only. A VANE change or a mode change cancels it (R6).", fmt: (v) => (v ? "on" : "off") },
+    econo: { name: "ECONO_COOL", byte: 14, mask: 0x20, group: "feat", sec: "§3.10", ev: "STRONG", evText: "No MSZ-FD capture. One MSZ-FD source and two other-model sources agree on the bit. VANE SWING and +2 °C come from the remote display (repo owner).",
+      values: "1 = on", desc: "Econo cool, COOL only. The frame also has VANE = SWING and the set temperature 2 °C higher (U3). A VANE change or a mode change cancels it (R6).", fmt: (v) => (v ? "on" : "off") },
     install: { name: "INSTALL_POS", byte: 14, mask: 0x18, group: "feat", sec: "§3.10", ev: "CONFIRMED", evText: "CENTER (A, C) and RIGHT (B) captured. LEFT: STRONG.",
       values: "LEFT 01 · CENTER 10 · RIGHT 11", desc: "Slide switch in the remote: where the unit hangs on the wall. Constant for one installation (R10).", fmt: (v) => invert(INSTALLS)[v] },
     clean: { name: "CLEAN", byte: 14, mask: 0x04, group: "feat", sec: "§3.10", ev: "STRONG", evText: "Set in capture C. Bit position from three sources.",
@@ -665,13 +677,15 @@ footer p { margin: 0 0 6px; }
   const set = {
     power: (v) => { state.power = v === "on"; },
     mode: (m) => {
-      if (m !== "COOL" && state.econo) { state.econo = false; note("R6", "Econo cool works only in COOL. It is now off."); }
+      if (m !== "COOL" && state.econo) { state.econo = false; note("R6", "Econo cool works only in COOL. It is now off, and VANE and the temperature are back to their values from before."); }
       state.mode = m;
     },
-    temp: (t) => { state.temp = Number(t); },
+    // With econo cool, the slider shows the raised value. The state keeps it without the raise.
+    temp: (t) => { state.temp = state.econo ? Math.max(16, Number(t) - ECONO_RAISE) : Number(t); },
     fan: (f) => { state.fan = f; },
+    // During econo cool the VANE control shows SWING, so each VANE change is a new VANE press.
     vane: (v) => {
-      if (state.econo && v !== state.vane) { state.econo = false; note("R6", "A VANE change cancels econo cool."); }
+      if (state.econo) { state.econo = false; note("R6", "A VANE change cancels econo cool. The temperature is back to its value from before."); }
       state.vane = v;
     },
     area: (a) => {
@@ -696,7 +710,13 @@ footer p { margin: 0 0 6px; }
     },
     clean: (on) => { state.clean = on; },
     plasma: (on) => { state.plasma = on; },
-    econo: (on) => { if (!on || state.mode === "COOL") state.econo = on; },
+    econo: (on) => {
+      if (on && state.mode !== "COOL") return;
+      state.econo = on;
+      note("R6", on
+        ? "Econo cool sets VANE to swing and the temperature 2 °C higher, as the remote display does."
+        : "Econo cool is off. VANE and the temperature are back to their values from before.");
+    },
     install: (p) => { state.install = p; },
     clock: (t) => { if (t) state.clock = t; },
     offOn: (on) => { state.offTimer = on ? ($("offTime").value || "23:00") : null; },
@@ -782,11 +802,12 @@ footer p { margin: 0 0 6px; }
   function syncControls() {
     const check = (name, value) => { const el = document.querySelector('input[name="' + name + '"][value="' + value + '"]'); if (el) el.checked = true; };
     check("power", state.power ? "on" : "off");
-    check("mode", state.mode); check("fan", state.fan); check("vane", state.vane);
+    check("mode", state.mode); check("fan", state.fan); check("vane", shownVane(state));
     check("area", state.area); check("install", state.install);
     document.querySelectorAll('input[name="wide"]').forEach((el) => { el.checked = el.value === state.wide; });
     document.querySelectorAll('input[name="area"]').forEach((el) => { el.disabled = el.value !== "OFF" && !state.isee; });
-    $("temp").value = state.temp; $("tempOut").textContent = state.temp + " °C";
+    $("temp").min = state.econo ? 16 + ECONO_RAISE : 16;
+    $("temp").value = shownTemp(state); $("tempOut").textContent = shownTemp(state) + " °C";
     $("tempHint").hidden = state.mode !== "DRY";
     $("isee").checked = state.isee; $("clean").checked = state.clean; $("plasma").checked = state.plasma;
     $("econo").checked = state.econo; $("econo").disabled = state.mode !== "COOL";
@@ -959,6 +980,10 @@ footer p { margin: 0 0 6px; }
     const b = parseHex(c.hex);
     console.assert(encode(decode(b).state).every((v, i) => v === b[i]), "capture " + k + " does not round-trip");
   });
+  // Self-check: econo cool on capture A (COOL 24 °C) sends 26 °C and VANE SWING, and round-trips.
+  const eco = encode(Object.assign(decode(parseHex(CAPTURES.A.hex)).state, { econo: true, vane: "POS3" }));
+  console.assert(eco[7] === 10 && ((eco[9] >> 3) & 7) === 7 && (eco[14] & 0x20), "econo cool frame is wrong");
+  console.assert(encode(decode(eco).state).every((v, i) => v === eco[i]), "econo cool frame does not round-trip");
 
   render(null);
   show("field", "area");
