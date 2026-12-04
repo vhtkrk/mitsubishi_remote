@@ -11,15 +11,14 @@ A Home Assistant integration for the Mitsubishi Electric MSZ-FD25VA and MSZ-FD35
 
 The integration needs Home Assistant 2026.11 or later. Integration versions before 0.9.0 run on Home Assistant 2026.10 as well.
 
-### With HACS
+### With the Marketplace
 
-The repository has the layout that HACS expects, so you can add it as a custom repository:
+The repository has the layout that the Marketplace expects, so you can add it as a custom repository:
 
-1. In HACS, open ⋮ (top right), then **Custom repositories**.
-2. Enter `https://github.com/vhtkrk/mitsubishi_remote` and select the category **Integration**.
-3. Install the integration, then restart Home Assistant.
-
-From Home Assistant 2026.11, HACS is built in as the Marketplace (Settings → Marketplace), and the separate HACS integration cannot be installed. Add the same custom repository in the Marketplace.
+1. Go to Settings → Marketplace.
+2. In the upper-right corner, select **Add from link**.
+3. Enter `vhtkrk/mitsubishi_remote` in the GitHub link and select **Add**.
+4. Install the integration, then restart Home Assistant.
 
 ### Manually
 
