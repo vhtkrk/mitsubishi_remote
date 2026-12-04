@@ -4,18 +4,48 @@ The script starts a core with the infrared component, two test emitters and a
 fake LocalTuyaIR remote. The loader of Home Assistant finds the integration in
 the repository root. The script checks the config flow (user, reconfigure,
 options), the device and the entities, both IR transports, the force_send
-action, a rename of the transmitter entity, and the unload.
+action, a rename of the transmitter entity, the unload, and that Home Assistant
+reports no deprecated name for the integration.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
 from pathlib import Path
 import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))  # the loader imports `custom_components` from here
+
+
+class DeprecationReports(logging.Handler):
+    """Collect the deprecation reports of Home Assistant that name this integration.
+
+    Home Assistant reports a deprecated name when the integration provides it
+    and when it reads or writes the name. A report is a warning in the log, so
+    without this handler only the log of a real installation shows it. The
+    other warnings go to stderr, where Python prints them without a handler.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.WARNING)
+        self.reports: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        message = record.getMessage()
+        if "deprecat" in message.lower() and "mitsubishi_remote" in message:
+            self.reports.append(message)
+            return
+        print(f"{record.levelname}:{record.name}:{message}", file=sys.stderr)
+
+
+# The handler goes on the root logger before the import below. A report of a
+# name that the entity class provides comes when Home Assistant creates the
+# class, and the first import from the integration package loads that class.
+REPORTS = DeprecationReports()
+logging.getLogger().addHandler(REPORTS)
 
 from homeassistant import config_entries, loader  # noqa: E402
 from homeassistant.components import infrared  # noqa: E402
@@ -66,12 +96,14 @@ async def run(hass: HomeAssistant) -> None:
     hass.config.skip_pip = True
     frame_helper.async_setup(hass)
     loader.async_setup(hass)
+    # The config entry manager has to be ready before the registries load. From
+    # Home Assistant 2026.12, the entity registry waits for it.
+    hass.config_entries = config_entries.ConfigEntries(hass, {})
+    await hass.config_entries.async_initialize()
     dr.async_setup(hass)
     await dr.async_load(hass)
     await er.async_load(hass)
     await rs.async_load(hass)
-    hass.config_entries = config_entries.ConfigEntries(hass, {})
-    await hass.config_entries.async_initialize()
     await async_setup_component(hass, "infrared", {})
     emitters = [TestEmitter("one"), TestEmitter("two")]
     await hass.data[infrared.DATA_COMPONENT].async_add_entities(emitters)
@@ -185,6 +217,13 @@ async def run(hass: HomeAssistant) -> None:
     check("new options: one command, INSTALL_POS right, still no PLASMA",
           len(emitters[0].commands) == sent + 1 and frame[14] & 0x18 == 0x18
           and frame[15] == 0 and frame[7] == 23 - 16, frame.hex(" "))
+    # The entity works in °C, its native unit. Home Assistant shows the
+    # temperatures in the unit of the system.
+    attributes = hass.states.get("climate.bedroom_ac").attributes
+    check("state: set temperature 23 °C, range 16 to 31 °C",
+          attributes.get("temperature") == 23 and attributes.get("min_temp") == 16
+          and attributes.get("max_temp") == 31
+          and attributes.get("temperature_unit") == "°C", attributes)
 
     # --- reconfigure to the LocalTuyaIR remote ---
     result = await flows.async_init(
@@ -250,6 +289,8 @@ async def main() -> int:
         finally:
             await hass.async_stop(force=True)
 
+    check("no deprecation report names this integration", not REPORTS.reports,
+          "\n".join(REPORTS.reports))
     failed = [name for ok, name in RESULTS if not ok]
     print()
     print(f"{len(RESULTS) - len(failed)}/{len(RESULTS)} passed")

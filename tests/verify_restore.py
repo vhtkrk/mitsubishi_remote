@@ -53,7 +53,7 @@ async def main():
     e = make()
     await restore(e)
     check("default mode off", e._attr_hvac_mode == HVACMode.OFF)
-    check("default temp 24", e._attr_target_temperature == 24)
+    check("default temp 24", e._attr_native_target_temperature == 24)
     check("default fan auto", e._attr_fan_mode == "auto", e._attr_fan_mode)
     check("default swing auto", e._attr_swing_mode == "auto")
     check("default swing_horizontal area_auto", e._attr_swing_horizontal_mode == "area_auto")
@@ -68,7 +68,7 @@ async def main():
     })
     check("mode restored", e._attr_hvac_mode == HVACMode.HEAT, e._attr_hvac_mode)
     check("active_mode restored", e._active_mode == HVACMode.HEAT)
-    check("temp restored", e._attr_target_temperature == 23)
+    check("temp restored", e._attr_native_target_temperature == 23)
     check("fan restored", e._attr_fan_mode == "high")
     check("swing restored", e._attr_swing_mode == "pos4")
     check("swing_horizontal restored", e._attr_swing_horizontal_mode == "left")
@@ -99,8 +99,8 @@ async def main():
     })
     check("bad mode ignored", e._attr_hvac_mode == HVACMode.OFF)
     check("bad active ignored", e._active_mode == HVACMode.COOL)
-    check("temp out of range ignored", e._attr_target_temperature == 24,
-          e._attr_target_temperature)
+    check("temp out of range ignored", e._attr_native_target_temperature == 24,
+          e._attr_native_target_temperature)
     check("bad fan -> default", e._attr_fan_mode == "auto")
     check("bad swing -> default", e._attr_swing_mode == "auto")
     check("bad left/right values -> defaults",
@@ -109,14 +109,14 @@ async def main():
     for bad in ("warm", True, 23.5):
         e = make()
         await restore(e, extra={"target_temperature": bad})
-        check(f"temp {bad!r} ignored", e._attr_target_temperature == 24, e._attr_target_temperature)
+        check(f"temp {bad!r} ignored", e._attr_native_target_temperature == 24, e._attr_native_target_temperature)
 
     # 5. extra data round-trips through HA's real storage class + JSON
     print("-- storage round-trip --")
     e = make()
     e._active_mode = HVACMode.HEAT
     e._attr_hvac_mode = HVACMode.HEAT
-    e._attr_target_temperature = 23
+    e._attr_native_target_temperature = 23
     e._attr_fan_mode = "high"
     e._attr_swing_mode = "swing"
     e._attr_swing_horizontal_mode = "area_right"
@@ -137,7 +137,7 @@ async def main():
     print("-- ECONO COOL restore --")
     e = make()
     e._active_mode = e._attr_hvac_mode = HVACMode.COOL
-    e._attr_target_temperature = 24
+    e._attr_native_target_temperature = 24
     e._attr_swing_mode = "pos3"
     e._econo = True
     blob = json.loads(json.dumps(e.extra_restore_state_data.as_dict()))
@@ -146,8 +146,8 @@ async def main():
     e2 = make()
     await restore(e2, extra=blob)
     check("eco restored: shows 26 °C and swing",
-          e2.preset_mode == "eco" and e2.target_temperature == 26 and e2.swing_mode == "swing",
-          f"{e2.preset_mode} {e2.target_temperature} {e2.swing_mode}")
+          e2.preset_mode == "eco" and e2.native_target_temperature == 26 and e2.swing_mode == "swing",
+          f"{e2.preset_mode} {e2.native_target_temperature} {e2.swing_mode}")
     e3 = make()
     await restore(e3, extra={**blob, "active_mode": "heat", "hvac_mode": "heat"})
     check("eco with HEAT as the mode is not restored", e3.preset_mode == "none")
@@ -162,7 +162,7 @@ async def main():
     e._power = True
     e._active_mode = HVACMode.HEAT
     e._attr_hvac_mode = HVACMode.HEAT
-    e._attr_target_temperature = 22
+    e._attr_native_target_temperature = 22
     e._attr_fan_mode = "low"
     on_frame = e._current_code()
     await e.async_set_hvac_mode(HVACMode.OFF)

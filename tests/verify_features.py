@@ -176,11 +176,11 @@ def test_switch_entities() -> None:
           [s.unique_id for s in switches] == ["study_isee", "study_clean", "study_plasma"],
           str([s.unique_id for s in switches]))
     check("climate entity and switches share one device",
-          climate.device_info["identifiers"] == {(DOMAIN, "study")}
-          and all(s.device_info["identifiers"] == {(DOMAIN, "study")} for s in switches))
+          climate.device_info.identifiers == {(DOMAIN, "study")}
+          and all(s.device_info.identifiers == {(DOMAIN, "study")} for s in switches))
     check("climate entity: the device name is its name",
           climate.has_entity_name and climate.name is None
-          and climate.device_info["name"] == "Study AC")
+          and climate.device_info.name == "Study AC")
     check("switch inherits current state",
           all(s.is_on == FEATURE_DEFAULTS[s._feature] for s in switches))
 

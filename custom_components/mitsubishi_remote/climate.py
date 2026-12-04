@@ -144,7 +144,12 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
     _attr_min_temp = DEFAULT_MIN_TEMP
     _attr_max_temp = DEFAULT_MAX_TEMP
     _attr_target_temperature_step = 1
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    # The unit of the temperatures that this entity works with: min_temp,
+    # max_temp, the set temperature and the value that async_set_temperature
+    # receives. The remote and the unit work in °C. Home Assistant shows the
+    # temperatures in the unit of the system, and it converts a set temperature
+    # to °C before this entity gets it.
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_translation_key = "mitsubishi_ac"
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE
@@ -182,7 +187,7 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
         )
 
         self._attr_hvac_mode = HVACMode.OFF
-        self._attr_target_temperature = 24
+        self._attr_native_target_temperature = 24
         self._attr_fan_mode = "auto"
         self._attr_swing_mode = "auto"
         self._attr_swing_horizontal_mode = "area_auto"
@@ -224,15 +229,18 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
         return SWING_HORIZONTAL_MODES if self.feature_states["isee"] else WIDE_VANE_MODES
 
     @property
-    def target_temperature(self) -> int:
-        """Return the set temperature that the remote shows and sends.
+    def native_target_temperature(self) -> int:
+        """Return the set temperature that the remote shows and sends, in °C.
 
         ECONO COOL shows it 2 °C higher. The entity stores the value without
         the raise, so the value comes back when ECONO COOL ends.
         """
         if self._econo:
-            return min(self._attr_target_temperature + ECONO_TEMP_RAISE, DEFAULT_MAX_TEMP)
-        return self._attr_target_temperature
+            return min(
+                self._attr_native_target_temperature + ECONO_TEMP_RAISE,
+                DEFAULT_MAX_TEMP,
+            )
+        return self._attr_native_target_temperature
 
     @property
     def swing_mode(self) -> str:
@@ -262,7 +270,7 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
         fields: dict[str, Any] = {
             "power": self._power,
             "mode": HVAC_TO_MODE[self._active_mode],
-            "temperature": self.target_temperature,
+            "temperature": self.native_target_temperature,
             "fan": FAN_TO_CODE[self.fan_mode],
             "vane": SWING_TO_VANE[self.swing_mode],
             "wide_vane": wide_vane,
@@ -412,7 +420,7 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
                 # The entity shows the raised value, but it stores the value
                 # without the raise. 16 or 17 °C therefore shows as 18 °C.
                 temp = max(DEFAULT_MIN_TEMP, temp - ECONO_TEMP_RAISE)
-            self._attr_target_temperature = temp
+            self._attr_native_target_temperature = temp
         # A mode change always sends, as async_set_hvac_mode does.
         if self._power or mode is not None:
             await self._send(self._current_code())
@@ -459,7 +467,9 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
             {
                 "active_mode": str(self._active_mode),
                 "hvac_mode": str(self._attr_hvac_mode),
-                "target_temperature": self._attr_target_temperature,
+                # The key keeps the name that earlier versions stored, so a set
+                # temperature that they saved still restores.
+                "target_temperature": self._attr_native_target_temperature,
                 "fan_mode": self._attr_fan_mode,
                 "swing_mode": self._attr_swing_mode,
                 "swing_horizontal_mode": self._attr_swing_horizontal_mode,
@@ -485,7 +495,7 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
             self._power = self._attr_hvac_mode != HVACMode.OFF
         temp = stored.get("target_temperature")
         if type(temp) is int and DEFAULT_MIN_TEMP <= temp <= DEFAULT_MAX_TEMP:
-            self._attr_target_temperature = temp
+            self._attr_native_target_temperature = temp
         if (fan := stored.get("fan_mode")) in FAN_TO_CODE:
             self._attr_fan_mode = fan
         if (swing := stored.get("swing_mode")) in SWING_TO_VANE:
@@ -504,7 +514,7 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
             " (no IR sent)",
             self.entity_id,
             self._attr_hvac_mode,
-            self._attr_target_temperature,
+            self._attr_native_target_temperature,
             self._attr_fan_mode,
             self._attr_swing_mode,
             self._attr_swing_horizontal_mode,

@@ -262,10 +262,10 @@ async def econo_checks() -> None:
           f[14] & 0x20 == 0x20 and f[9] & 0x38 == 0x38 and f[7] == 26 - 16, f.hex(" "))
     check("eco: the entity shows swing and 26 °C",
           ent.preset_mode == "eco" and ent.swing_mode == "swing"
-          and ent.target_temperature == 26)
+          and ent.native_target_temperature == 26)
     await ent.async_set_temperature(temperature=27)
     check("eco: a new set temperature is the raised value (27 °C sent)",
-          sent[-1][7] == 27 - 16 and ent.target_temperature == 27)
+          sent[-1][7] == 27 - 16 and ent.native_target_temperature == 27)
     await ent.async_set_preset_mode("none")
     f = sent[-1]
     check("eco off: ECONO_COOL 0, VANE back to POS3, TEMP 27 - 2 = 25 °C",
@@ -274,13 +274,13 @@ async def econo_checks() -> None:
     await ent.async_set_temperature(temperature=31)
     await ent.async_set_preset_mode("eco")
     check("eco at 31 °C sends 31 °C (the maximum)",
-          sent[-1][7] == 15 and ent.target_temperature == 31)
+          sent[-1][7] == 15 and ent.native_target_temperature == 31)
     await ent.async_set_preset_mode("none")
-    check("eco off: 31 °C again", ent.target_temperature == 31)
+    check("eco off: 31 °C again", ent.native_target_temperature == 31)
     await ent.async_set_preset_mode("eco")
     await ent.async_set_temperature(temperature=16)
-    check("eco: 16 °C becomes 18 °C", ent.target_temperature == 18 and sent[-1][7] == 2,
-          str(ent.target_temperature))
+    check("eco: 16 °C becomes 18 °C", ent.native_target_temperature == 18 and sent[-1][7] == 2,
+          str(ent.native_target_temperature))
 
     await ent.async_set_swing_mode("pos2")
     check("R6: a VANE change ends eco",

@@ -9,7 +9,7 @@ A Home Assistant integration for the Mitsubishi Electric MSZ-FD25VA and MSZ-FD35
 
 ## Install
 
-The integration needs Home Assistant 2026.10 or later.
+The integration needs Home Assistant 2026.11 or later. Integration versions before 0.9.0 run on Home Assistant 2026.10 as well.
 
 ### With HACS
 
