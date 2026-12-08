@@ -45,6 +45,16 @@ class MitsubishiFeatureSwitch(SwitchEntity, RestoreEntity):
         self._attr_unique_id = f"{climate.unique_id}_{feature}"
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, climate.unique_id)})
         self._attr_is_on = climate.feature_states[feature]
+        climate.register_feature_state_writer(feature, self._write_state_from_climate)
+
+    def _write_state_from_climate(self, value: bool) -> None:
+        """Reflect a feature change that the climate entity made itself.
+
+        CLEAN is one-shot: the climate entity clears it after the power-off
+        frame, which must still carry CLEAN = 1 (rule R8).
+        """
+        self._attr_is_on = value
+        self.async_write_ha_state()
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the feature on and transmit the resulting frame."""

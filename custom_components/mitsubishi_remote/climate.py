@@ -8,6 +8,7 @@ that this module follows are in §4 of that document.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from functools import partial
 import logging
 from typing import Any
@@ -203,6 +204,9 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
         # frame and the transport. The switches in switch.py call
         # `async_set_feature`.
         self.feature_states: dict[str, bool] = dict(FEATURE_DEFAULTS)
+        # The switch entities register here so a feature change made by the
+        # climate entity itself reaches their Home Assistant state too.
+        self._feature_state_writers: dict[str, Callable[[bool], None]] = {}
 
     # -- helpers ----------------------------------------------------------
 
@@ -299,6 +303,25 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
             self._attr_swing_horizontal_mode = self._last_wide_vane
         await self.async_send_current_state()
 
+    def register_feature_state_writer(
+        self, feature: str, write_state: Callable[[bool], None]
+    ) -> None:
+        """Let a feature switch keep its HA state in sync with this entity."""
+        self._feature_state_writers[feature] = write_state
+
+    def _consume_clean_after_power_off(self) -> None:
+        """Clear CLEAN after the power-off frame that carries it.
+
+        Deliberate divergence from the remote, whose ON/OFF button does not
+        clear CLEAN. The frame above still carries CLEAN = 1 so the unit runs
+        the clean cycle; only after it goes out does the switch turn off.
+        """
+        if self._power or not self.feature_states["clean"]:
+            return
+        self.feature_states["clean"] = False
+        if write_state := self._feature_state_writers.get("clean"):
+            write_state(False)
+
     async def async_send_current_state(self) -> None:
         """Transmit the current state if the unit is on, then update the UI.
 
@@ -391,9 +414,11 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
 
     async def async_set_hvac_mode(self, hvac_mode: str) -> None:
         # Rule R1: the power-off frame is the full state with POWER = 0. It
-        # also carries CLEAN, which the unit reads when it stops (R8).
+        # also carries CLEAN, which the unit reads when it stops (R8). CLEAN
+        # then turns off in Home Assistant, after the frame has gone out.
         self._set_mode(hvac_mode)
         await self._send(self._current_code())
+        self._consume_clean_after_power_off()
         self.async_write_ha_state()
 
     async def async_set_temperature(self, **kwargs) -> None:
@@ -424,6 +449,7 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
         # A mode change always sends, as async_set_hvac_mode does.
         if self._power or mode is not None:
             await self._send(self._current_code())
+            self._consume_clean_after_power_off()
         self.async_write_ha_state()
 
     async def async_set_fan_mode(self, fan_mode: str) -> None:

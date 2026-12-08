@@ -137,7 +137,7 @@ async def run(hass: HomeAssistant) -> None:
     check("entry stores the registry ID of the transmitter",
           entry.data == {"transmitter": registry.async_get(emitters[0].entity_id).id}, entry.data)
     check("entry options", entry.options
-          == {"install_position": "left", "retries": 2, "repeat_gap": 0.35}, entry.options)
+          == {"install_position": "left", "retries": 1, "repeat_gap": 0.35}, entry.options)
     check("entry loaded", entry.state is ConfigEntryState.LOADED, entry.state)
 
     # --- device and entities ---
@@ -163,7 +163,7 @@ async def run(hass: HomeAssistant) -> None:
 
     await climate("set_hvac_mode", hvac_mode="cool")
     commands = emitters[0].commands
-    check("one action sends `retries` (2) commands", len(commands) == 2, len(commands))
+    check("one action sends `retries` (1) command", len(commands) == 1, len(commands))
     timings = commands[-1].get_raw_timings()
     check("carrier 38 kHz, no repeat",
           commands[-1].modulation == 38_000 and commands[-1].repeat_count == 0)
@@ -180,6 +180,13 @@ async def run(hass: HomeAssistant) -> None:
     check("the plasma switch sends a frame without PLASMA",
           first_frame(emitters[0].commands[-1].get_raw_timings())[15] == 0)
 
+    await climate("set_hvac_mode", hvac_mode="off")
+    check("power-off frame carries CLEAN (R8)",
+          first_frame(emitters[0].commands[-1].get_raw_timings())[14] & 0x04 == 0x04)
+    check("CLEAN switch turns off after the power-off frame",
+          hass.states.get("switch.bedroom_ac_clean").state == "off")
+    await climate("set_hvac_mode", hvac_mode="cool")
+
     # --- force_send ---
     sent = len(emitters[0].commands)
     await hass.services.async_call(
@@ -189,7 +196,7 @@ async def run(hass: HomeAssistant) -> None:
     )
     frame = first_frame(emitters[0].commands[-1].get_raw_timings())
     check("force_send: HEAT 22 °C, VANE AUTO",
-          len(emitters[0].commands) == sent + 2 and frame[6] & 0x38 == 0x08
+          len(emitters[0].commands) == sent + 1 and frame[6] & 0x38 == 0x08
           and frame[7] == 22 - 16 and frame[9] & 0x38 == 0, frame.hex(" "))
     check("force_send changes no state", hass.states.get("climate.bedroom_ac").state == "cool")
     for bad in ({"entity_id": "climate.bedroom_ac", "hvac_mode": "heat", "temperature": 40},
@@ -198,7 +205,7 @@ async def run(hass: HomeAssistant) -> None:
             await hass.services.async_call(DOMAIN, "force_send", bad, blocking=True)
             check(f"force_send rejects {bad}", False, "no error")
         except Exception:  # noqa: BLE001 - the schema raises its own error type
-            check(f"force_send rejects {bad}", len(emitters[0].commands) == sent + 2)
+            check(f"force_send rejects {bad}", len(emitters[0].commands) == sent + 1)
 
     # --- options flow: reload, keep the state ---
     result = await hass.config_entries.options.async_init(entry.entry_id)

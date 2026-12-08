@@ -10,7 +10,7 @@ CONF_REPEAT_GAP = "repeat_gap"              # seconds between the sends
 CONF_INSTALL_POSITION = "install_position"  # slide switch in the remote (byte 14)
 
 DEFAULT_NAME = "Mitsubishi AC"
-DEFAULT_RETRIES = 2
+DEFAULT_RETRIES = 1
 DEFAULT_REPEAT_GAP = 0.35
 DEFAULT_MIN_TEMP = 16
 DEFAULT_MAX_TEMP = 31

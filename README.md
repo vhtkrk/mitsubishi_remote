@@ -41,7 +41,7 @@ The integration stores the transmitter by its entity registry ID, so it still fi
 
 To change a setting later, open the entry in Settings → Devices & services:
 
-- **Configure** changes the install position, the sends per command and the gap between the sends. Each frame goes out 2 times by default, 0.35 s apart, because Tuya blasters sometimes drop one. The entry reloads and keeps the state of the AC.
+- **Configure** changes the install position, the sends per command and the gap between the sends. Each frame goes out once by default, with a 0.35 s gap when you set more sends (useful with a Tuya blaster that sometimes drops one). The entry reloads and keeps the state of the AC.
 - **Reconfigure** changes the IR transmitter. The entities keep their IDs and history.
 
 ## Entities
@@ -75,7 +75,7 @@ A `climate.set_temperature` action can also set `hvac_mode`. The entity then sen
 
 The integration adds three switches: I-See, Clean and Plasma. Their names start with the device name, for example `Bedroom AC Clean` (`switch.bedroom_ac_clean`). All three are on by default. The unit uses i-see only in COOL and HEAT. In AUTO and DRY, the integration keeps and sends the I-See value, but the unit ignores it.
 
-A switch change goes out at once when the unit is on. When the unit is off, the integration keeps the change and sends it with the next frame. The unit starts the clean cycle when it stops after COOL or DRY, so turn Clean on before you turn the unit off.
+A switch change goes out at once when the unit is on. When the unit is off, the integration keeps the change and sends it with the next frame. The unit starts the clean cycle when it stops after COOL or DRY, so turn Clean on before you turn the unit off. After that power-off, Clean turns itself off in Home Assistant: the OFF frame still sends CLEAN = 1 for the unit, and the switch goes off only once that frame has gone out. This is a deliberate difference from the original remote, which keeps CLEAN on.
 
 ## Debug action
 
