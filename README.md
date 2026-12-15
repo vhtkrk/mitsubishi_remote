@@ -75,7 +75,7 @@ A `climate.set_temperature` action can also set `hvac_mode`. The entity then sen
 
 The integration adds three switches: I-See, Clean and Plasma. Their names start with the device name, for example `Bedroom AC Clean` (`switch.bedroom_ac_clean`). All three are on by default. The unit uses i-see only in COOL and HEAT. In AUTO and DRY, the integration keeps and sends the I-See value, but the unit ignores it.
 
-A switch change goes out at once when the unit is on. When the unit is off, the integration keeps the change and sends it with the next frame. The unit starts the clean cycle when it stops after COOL or DRY, so turn Clean on before you turn the unit off. After that power-off, Clean turns itself off in Home Assistant: the OFF frame still sends CLEAN = 1 for the unit, and the switch goes off only once that frame has gone out. This is a deliberate difference from the original remote, which keeps CLEAN on.
+A switch change goes out at once when the unit is on. When the unit is off, the integration keeps the change and sends it with the next frame. The unit starts the clean cycle when it stops after COOL or DRY, so turn Clean on before you turn the unit off.
 
 ## Debug action
 

@@ -232,43 +232,46 @@ async def _switch_transmits() -> None:
     check("state still updates while off", sw.is_on is False)
 
 
-def test_clean_consumed_by_power_off() -> None:
-    asyncio.run(_clean_consumed_by_power_off())
+def test_clean_stays_on_through_power_off() -> None:
+    asyncio.run(_clean_stays_on_through_power_off())
 
 
-async def _clean_consumed_by_power_off() -> None:
+async def _clean_stays_on_through_power_off() -> None:
     climate = make_climate()
     climate._power = True
     sw = make_switch(climate, "clean")
     await sw.async_added_to_hass()
 
     await climate.async_set_hvac_mode("off")
-    check("power-off frame still carries CLEAN = 1 (R8)",
+    check("power-off frame carries CLEAN = 1 (R8)",
           climate.sent[-1][14] & 0x04 == 0x04, climate.sent[-1].hex(" "))
-    check("CLEAN switch turns off after that frame", sw.is_on is False)
-    check("climate CLEAN state turns off after that frame",
-          climate.feature_states["clean"] is False)
+    check("CLEAN switch stays on after that frame", sw.is_on is True)
+    check("climate CLEAN state stays on after that frame",
+          climate.feature_states["clean"] is True)
 
     await climate.async_set_hvac_mode("off")
-    check("the next power-off frame has CLEAN = 0",
-          climate.sent[-1][14] & 0x04 == 0, climate.sent[-1].hex(" "))
+    check("the next power-off frame still has CLEAN = 1",
+          climate.sent[-1][14] & 0x04 == 0x04, climate.sent[-1].hex(" "))
 
+    await sw.async_turn_off()
+    check("CLEAN off while unit is off sends no IR",
+          len(climate.sent) == 2 and sw.is_on is False)
     await sw.async_turn_on()
-    check("CLEAN on while off sends no IR and stays on",
+    check("CLEAN on while unit is off sends no IR and stays on",
           len(climate.sent) == 2 and sw.is_on is True)
     await climate.async_set_hvac_mode("cool")
     check("power-on keeps CLEAN on", sw.is_on is True
           and climate.sent[-1][14] & 0x04 == 0x04)
     await climate.async_set_hvac_mode("off")
-    check("a later power-off consumes CLEAN again", sw.is_on is False
+    check("a later power-off keeps CLEAN on", sw.is_on is True
           and climate.sent[-1][14] & 0x04 == 0x04)
 
 
-def test_clean_consumed_by_temperature_power_off() -> None:
-    asyncio.run(_clean_consumed_by_temperature_power_off())
+def test_clean_stays_on_through_temperature_power_off() -> None:
+    asyncio.run(_clean_stays_on_through_temperature_power_off())
 
 
-async def _clean_consumed_by_temperature_power_off() -> None:
+async def _clean_stays_on_through_temperature_power_off() -> None:
     climate = make_climate()
     climate._power = True
     sw = make_switch(climate, "clean")
@@ -277,9 +280,9 @@ async def _clean_consumed_by_temperature_power_off() -> None:
     await climate.async_set_temperature(hvac_mode="off", temperature=23)
     check("set_temperature OFF frame carries CLEAN = 1",
           climate.sent[-1][14] & 0x04 == 0x04)
-    check("set_temperature OFF turns the CLEAN switch off", sw.is_on is False)
-    check("set_temperature OFF clears the climate CLEAN state",
-          climate.feature_states["clean"] is False)
+    check("set_temperature OFF keeps the CLEAN switch on", sw.is_on is True)
+    check("set_temperature OFF keeps the climate CLEAN state on",
+          climate.feature_states["clean"] is True)
     check("set_temperature OFF set the mode off", climate.hvac_mode == "off")
 
 
@@ -380,8 +383,8 @@ def main() -> int:
     test_switch_entities()
     test_switch_setup_entry()
     test_switch_transmits()
-    test_clean_consumed_by_power_off()
-    test_clean_consumed_by_temperature_power_off()
+    test_clean_stays_on_through_power_off()
+    test_clean_stays_on_through_temperature_power_off()
     test_switch_restore()
     test_force_send_includes_features()
     test_isee_off_cancels_area()

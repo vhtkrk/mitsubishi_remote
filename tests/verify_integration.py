@@ -187,8 +187,8 @@ async def run(hass: HomeAssistant) -> None:
     await climate("set_hvac_mode", hvac_mode="off")
     check("power-off frame carries CLEAN (R8)",
           first_frame(emitters[0].commands[-1].get_raw_timings())[14] & 0x04 == 0x04)
-    check("CLEAN switch turns off after the power-off frame",
-          hass.states.get("switch.bedroom_ac_clean").state == "off")
+    check("CLEAN switch stays on after the power-off frame",
+          hass.states.get("switch.bedroom_ac_clean").state == "on")
     await climate("set_hvac_mode", hvac_mode="cool")
 
     # --- force_send ---
