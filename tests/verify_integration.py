@@ -52,6 +52,7 @@ from homeassistant.components import infrared  # noqa: E402
 from homeassistant.config_entries import ConfigEntryState  # noqa: E402
 from homeassistant.core import HomeAssistant  # noqa: E402
 from homeassistant.data_entry_flow import FlowResultType  # noqa: E402
+from homeassistant.exceptions import HomeAssistantError  # noqa: E402
 from homeassistant.helpers import (  # noqa: E402
     device_registry as dr,
     entity_registry as er,
@@ -79,8 +80,11 @@ class TestEmitter(infrared.InfraredEmitterEntity):
         self._attr_unique_id = unique_id
         self._attr_name = f"Emitter {unique_id}"
         self.commands: list = []
+        self.fail = False
 
     async def async_send_command(self, command) -> None:
+        if self.fail:
+            raise HomeAssistantError("emitter unavailable")
         self.commands.append(command)
 
 
@@ -224,6 +228,18 @@ async def run(hass: HomeAssistant) -> None:
     check("new options: one command, INSTALL_POS right, still no PLASMA",
           len(emitters[0].commands) == sent + 1 and frame[14] & 0x18 == 0x18
           and frame[15] == 0 and frame[7] == 23 - 16, frame.hex(" "))
+    # --- a failed transmission reaches the caller and does not update state ---
+    emitters[0].fail = True
+    try:
+        await climate("set_temperature", temperature=25)
+        check("failed transmission raises HomeAssistantError", False, "no error")
+    except HomeAssistantError:
+        check("failed transmission raises HomeAssistantError", True)
+    check("failed transmission leaves the state unchanged",
+          hass.states.get("climate.bedroom_ac").attributes.get("temperature") == 23,
+          hass.states.get("climate.bedroom_ac").attributes.get("temperature"))
+    emitters[0].fail = False
+    await climate("set_temperature", temperature=23)
     # The entity works in °C, its native unit. Home Assistant shows the
     # temperatures in the unit of the system.
     attributes = hass.states.get("climate.bedroom_ac").attributes

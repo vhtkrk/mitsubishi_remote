@@ -385,10 +385,14 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
 
         # Tuya IR blasters sometimes drop a transmission, so send it again
         # after a short gap.
+        sent = False
+        last_error: HomeAssistantError | None = None
         for attempt in range(self._retries):
             try:
                 await send()
-            except Exception:  # noqa: BLE001 - log and retry
+                sent = True
+            except HomeAssistantError as err:
+                last_error = err
                 _LOGGER.exception(
                     "Failed to send IR command (attempt %d/%d)",
                     attempt + 1,
@@ -396,6 +400,8 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
                 )
             if attempt < self._retries - 1:
                 await asyncio.sleep(self._repeat_gap)
+        if not sent:
+            raise last_error or HomeAssistantError("Failed to send IR command")
 
     # -- climate callbacks --------------------------------------------------
 
