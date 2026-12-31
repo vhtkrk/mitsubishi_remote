@@ -117,6 +117,11 @@ climate.bedroom_ac restored: mode=heat temp=23 fan=high swing=auto swing_h=area_
 
 [tests/README.md](tests/README.md) explains how to run the tests.
 
+## Acknowledgements
+
+- [r45635/HVAC-IR-Control](https://github.com/r45635/HVAC-IR-Control) for the IR dumps and protocol specification.
+- Mitsubishi Electric's [service manual](https://library.mitsubishielectric.co.uk/pdf/download_full/1641) and [operating instructions](http://www.mitsubishitech.co.uk/Data/M-Series/MSZ-F/2012/MSZ-FD-VA/MSZ-FD25-35VA/MSZ-FD25-35VA_OM_%28SG79F181H03%29.pdf).
+
 ## License
 
-MIT, see [LICENSE](LICENSE). The PDF and XLSX files in the repository root are third-party reference documents. The license does not cover them.
+MIT, see [LICENSE](LICENSE).
