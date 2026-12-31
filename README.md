@@ -2,8 +2,7 @@
 
 A Home Assistant integration for the Mitsubishi Electric MSZ-FD25VA and MSZ-FD35VA air conditioners. It adds one device per AC, with a `climate` entity and three switches. It sends IR commands through a transmitter that Home Assistant already controls:
 
-- An `infrared` entity. In Home Assistant 2026.10, the Broadlink, ESPHome, MQTT, SMLIGHT and ZHA integrations provide these entities.
-- A LocalTuyaIR (`localtuya_rc`) `remote` entity, for example a Nedis WIFIRC10CBK blaster. The blaster keeps its firmware.
+- An `infrared` entity. Broadlink, ESPHome, MQTT, SMLIGHT, ZHA and LocalTuyaIR (`localtuya_rc`, since v2.1) provide these entities.
 
 [IR_PROTOCOL.md](IR_PROTOCOL.md) describes the IR frame byte by byte, with the sources and an evidence level for each value. The encoder in `mitsubishi_protocol.py` follows that document.
 
@@ -13,12 +12,9 @@ The integration needs Home Assistant 2026.11 or later. Integration versions befo
 
 ### With the Marketplace
 
-The repository has the layout that the Marketplace expects, so you can add it as a custom repository:
-
 1. Go to Settings → Marketplace.
-2. In the upper-right corner, select **Add from link**.
-3. Enter `vhtkrk/mitsubishi_remote` in the GitHub link and select **Add**.
-4. Install the integration, then restart Home Assistant.
+2. Search for **Mitsubishi MSZ-FD AC (IR remote)**.
+3. Install the integration, then restart Home Assistant.
 
 ### Manually
 
@@ -34,14 +30,14 @@ Add one entry for each AC:
 | Field | Meaning |
 | --- | --- |
 | Name | The name of the AC device, for example `Bedroom AC`. The entity names start with it. |
-| IR transmitter | An `infrared` entity or a LocalTuyaIR remote entity. The list shows only these. One transmitter drives one AC. |
+| IR transmitter | An `infrared` entity. The list shows only these. One transmitter drives one AC. |
 | Install position | Where the indoor unit hangs on the wall: left, center or right. Use the position of the slide switch in the battery compartment of the original remote. |
 
 The integration stores the transmitter by its entity registry ID, so it still finds the transmitter after you rename the entity.
 
 To change a setting later, open the entry in Settings → Devices & services:
 
-- **Configure** changes the install position, the sends per command and the gap between the sends. Each frame goes out once by default, with a 0.35 s gap when you set more sends (useful with a Tuya blaster that sometimes drops one). The entry reloads and keeps the state of the AC.
+- **Configure** changes the install position, the sends per command and the gap between the sends. Each frame goes out once by default, with a 0.35 s gap when you set more sends (useful with a transmitter that sometimes drops a frame). The entry reloads and keeps the state of the AC.
 - **Reconfigure** changes the IR transmitter. The entities keep their IDs and history.
 
 ## Entities
@@ -107,8 +103,6 @@ climate.bedroom_ac restored: mode=heat temp=23 fan=high swing=auto swing_h=area_
 ## Limitations
 
 - The IR link is one-way. The entity shows the state that Home Assistant sent, and it does not see changes made with the handheld remote.
-- A `remote` transmitter must be a LocalTuyaIR entity. The integration sends each frame as a `raw:` timing list through `remote.send_command`, and that string format belongs to LocalTuyaIR. Other `remote` integrations expect their own formats (for example, Broadlink expects base64 packets). For other transmitters, use an `infrared` entity.
-- Nobody has tried an `infrared` transmitter with a real unit yet. The tests send frames through the `infrared` component of Home Assistant to a test emitter.
 - The integration does not expose the timers. Section 6 of IR_PROTOCOL.md lists what is still unknown about the protocol, for example the exact ECONO COOL frame.
 
 ## Development
