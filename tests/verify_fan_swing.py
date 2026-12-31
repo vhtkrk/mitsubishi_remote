@@ -16,7 +16,7 @@ from custom_components.mitsubishi_remote import climate as C  # noqa: E402
 
 COMPONENT = ROOT / "custom_components" / "mitsubishi_remote"
 # The class attribute is a property object, so read the key from an instance.
-KEY = C.MitsubishiRemoteClimate(unique_id="k", name="k", transmitter="remote.k").translation_key
+KEY = C.MitsubishiRemoteClimate(unique_id="k", name="k", transmitter="infrared.k").translation_key
 # HA core's icon map for climate state attributes (an excerpt from 2026.11.0).
 HA_ICONS = json.loads((Path(__file__).with_name("climate_icons.json")).read_text())[
     "entity_component"]["_"]["state_attributes"]
@@ -42,7 +42,7 @@ def icon_for(attribute: str, value: str) -> str | None:
 
 
 def main() -> int:
-    entity = C.MitsubishiRemoteClimate(unique_id="ac", name="Bedroom AC", transmitter="remote.tuya")
+    entity = C.MitsubishiRemoteClimate(unique_id="ac", name="Bedroom AC", transmitter="infrared.tuya")
 
     # --- 1. every value has an icon and a label ---
     print("-- icons and labels --")

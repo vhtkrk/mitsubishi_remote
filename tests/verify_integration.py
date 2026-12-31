@@ -1,11 +1,11 @@
 """End-to-end checks of the integration in a real Home Assistant core.
 
-The script starts a core with the infrared component, two test emitters and a
-fake LocalTuyaIR remote. The loader of Home Assistant finds the integration in
-the repository root. The script checks the config flow (user, reconfigure,
-options), the device and the entities, both IR transports, the force_send
-action, a rename of the transmitter entity, the unload, and that Home Assistant
-reports no deprecated name for the integration.
+The script starts a core with the infrared component and test emitters. The
+loader of Home Assistant finds the integration in the repository root. The
+script checks the config flow (user, reconfigure, options), the device and the
+entities, rejection of remote entities, the infrared transport, legacy-entry
+repair, the force_send action, a rename of the transmitter entity, the unload,
+and that Home Assistant reports no deprecated name for the integration.
 """
 
 from __future__ import annotations
@@ -112,17 +112,11 @@ async def run(hass: HomeAssistant) -> None:
     emitters = [TestEmitter("one"), TestEmitter("two")]
     await hass.data[infrared.DATA_COMPONENT].async_add_entities(emitters)
 
-    # A LocalTuyaIR remote and a Broadlink remote: registry entries and a
-    # remote.send_command action that records its calls.
+    # Remote entities only test rejection now: a LocalTuyaIR remote and a
+    # Broadlink remote.
     registry = er.async_get(hass)
     blaster = registry.async_get_or_create("remote", "localtuya_rc", "b1", suggested_object_id="blaster")
     registry.async_get_or_create("remote", "broadlink", "rm4", suggested_object_id="rm4")
-    remote_calls: list[dict] = []
-
-    async def remote_send_command(call) -> None:
-        remote_calls.append(dict(call.data))
-
-    hass.services.async_register("remote", "send_command", remote_send_command)
     flows = hass.config_entries.flow
 
     # --- user step ---
@@ -130,7 +124,7 @@ async def run(hass: HomeAssistant) -> None:
     result = await flows.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
     check("user step shows a form", result["type"] is FlowResultType.FORM, result)
     flow_id = result["flow_id"]
-    for bad in ("remote.rm4", "light.kitchen", "f" * 32):
+    for bad in ("remote.rm4", "remote.blaster", "light.kitchen", "f" * 32):
         result = await flows.async_configure(flow_id, {**user, "transmitter": bad})
         check(f"transmitter {bad} is rejected",
               result.get("errors") == {"transmitter": "invalid_transmitter"}, result)
@@ -248,31 +242,31 @@ async def run(hass: HomeAssistant) -> None:
           and attributes.get("max_temp") == 31
           and attributes.get("temperature_unit") == "°C", attributes)
 
-    # --- reconfigure to the LocalTuyaIR remote ---
+    # --- reconfigure to the second infrared emitter ---
     result = await flows.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_RECONFIGURE, "entry_id": entry.entry_id}
     )
     check("reconfigure form", result["type"] is FlowResultType.FORM, result)
-    result = await flows.async_configure(result["flow_id"], {"transmitter": "remote.blaster"})
+    result = await flows.async_configure(result["flow_id"], {"transmitter": emitters[1].entity_id})
     await hass.async_block_till_done()
     check("reconfigure done", result["type"] is FlowResultType.ABORT
           and result["reason"] == "reconfigure_successful", result)
-    check("entry stores the remote's registry ID", entry.data == {"transmitter": blaster.id})
+    check("entry stores the second emitter's registry ID",
+          entry.data == {"transmitter": registry.async_get(emitters[1].entity_id).id}, entry.data)
     check("the entity IDs stay the same", sorted(
         e.entity_id for e in er.async_entries_for_config_entry(registry, entry.entry_id)
     ) == entity_ids)
+    sent = len(emitters[1].commands)
     await climate("set_hvac_mode", hvac_mode="heat")
-    call = remote_calls[-1] if remote_calls else {}
-    frame = first_frame([int(t) for t in call.get("command", "raw:").removeprefix("raw:").split(",")]
-                        ) if call else b""
-    check("LocalTuyaIR gets a raw: timing list for remote.blaster",
-          call.get("entity_id") == "remote.blaster" and frame[:1] == b"\x23"
-          and frame[6] & 0x38 == 0x08, call)
+    frame = first_frame(emitters[1].commands[-1].get_raw_timings())
+    check("frames reach the reconfigured emitter",
+          len(emitters[1].commands) == sent + 1
+          and frame[:1] == b"\x23" and frame[6] & 0x38 == 0x08, frame.hex(" "))
 
     # --- a second AC: one transmitter per AC ---
     result = await flows.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
     result = await flows.async_configure(
-        result["flow_id"], {**user, "name": "Living AC", "transmitter": "remote.blaster"}
+        result["flow_id"], {**user, "name": "Living AC", "transmitter": emitters[1].entity_id}
     )
     check("a used transmitter is rejected",
           result.get("errors") == {"transmitter": "transmitter_in_use"}, result)
@@ -295,6 +289,49 @@ async def run(hass: HomeAssistant) -> None:
     check("frames reach the renamed transmitter",
           emitters[0].entity_id == "infrared.renamed" and len(emitters[0].commands) > sent,
           emitters[0].entity_id)
+
+    # --- a legacy LocalTuyaIR remote entry fails clearly and Reconfigure repairs it ---
+    legacy_emitter = TestEmitter("three")
+    await hass.data[infrared.DATA_COMPONENT].async_add_entities([legacy_emitter])
+    result = await flows.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    result = await flows.async_configure(
+        result["flow_id"],
+        {"name": "Legacy AC", "transmitter": legacy_emitter.entity_id,
+         "install_position": "center"},
+    )
+    await hass.async_block_till_done()
+    legacy = result["result"]
+    legacy_entities = sorted(
+        e.entity_id for e in er.async_entries_for_config_entry(registry, legacy.entry_id)
+    )
+    hass.config_entries.async_update_entry(legacy, data={"transmitter": blaster.id})
+    await hass.config_entries.async_reload(legacy.entry_id)
+    await hass.async_block_till_done()
+    check("legacy remote entry fails setup",
+          legacy.state is ConfigEntryState.SETUP_ERROR, legacy.state)
+    check("legacy setup error tells the user to Reconfigure",
+          "Reconfigure" in (legacy.reason or ""), legacy.reason)
+    result = await flows.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_RECONFIGURE, "entry_id": legacy.entry_id}
+    )
+    result = await flows.async_configure(
+        result["flow_id"], {"transmitter": legacy_emitter.entity_id}
+    )
+    await hass.async_block_till_done()
+    check("Reconfigure repairs the legacy entry",
+          result["type"] is FlowResultType.ABORT
+          and result["reason"] == "reconfigure_successful"
+          and legacy.state is ConfigEntryState.LOADED, (result, legacy.state))
+    check("repair keeps the legacy entity IDs", sorted(
+        e.entity_id for e in er.async_entries_for_config_entry(registry, legacy.entry_id)
+    ) == legacy_entities, legacy_entities)
+
+    registry.async_remove(legacy_emitter.entity_id)
+    await hass.config_entries.async_reload(legacy.entry_id)
+    await hass.async_block_till_done()
+    check("entry with a missing transmitter fails setup with Reconfigure guidance",
+          legacy.state is ConfigEntryState.SETUP_ERROR
+          and "Reconfigure" in (legacy.reason or ""), (legacy.state, legacy.reason))
 
     # --- unload ---
     check("unload", await hass.config_entries.async_unload(entry.entry_id)

@@ -42,18 +42,11 @@ from .const import (
     DEFAULT_RETRIES,
     DOMAIN,
     INSTALL_POSITIONS,
-    LOCALTUYA_RC,
 )
 
-# Infrared entities, and the remote entities of LocalTuyaIR. Other remote
-# integrations expect their own command formats.
+# Only infrared entities can send the commands this integration builds.
 TRANSMITTER_SELECTOR = EntitySelector(
-    EntitySelectorConfig(
-        filter=[
-            {"domain": Platform.INFRARED},
-            {"domain": Platform.REMOTE, "integration": LOCALTUYA_RC},
-        ]
-    )
+    EntitySelectorConfig(filter=[{"domain": Platform.INFRARED}])
 )
 INSTALL_POSITION_SELECTOR = SelectSelector(
     SelectSelectorConfig(options=INSTALL_POSITIONS, translation_key=CONF_INSTALL_POSITION)
@@ -85,7 +78,7 @@ OPTIONS_SCHEMA = probatio.Schema(
 
 
 def _transmitter_ref(hass: HomeAssistant, value: str) -> str | None:
-    """Return what the entry stores for a transmitter, or None if it cannot send.
+    """Return what the entry stores for a transmitter, or None if it is not infrared.
 
     The selector filters the choices in the UI, but a flow can also come from
     the API, so this function checks the entity again. The entry stores the
@@ -97,9 +90,7 @@ def _transmitter_ref(hass: HomeAssistant, value: str) -> str | None:
         return None
     entry = registry.async_get(entity_id)
     domain = split_entity_id(entity_id)[0]
-    if domain == Platform.INFRARED or (
-        domain == Platform.REMOTE and entry is not None and entry.platform == LOCALTUYA_RC
-    ):
+    if domain == Platform.INFRARED:
         return entry.id if entry is not None else entity_id
     return None
 

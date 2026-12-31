@@ -79,7 +79,7 @@ class FakeState:
 def make_climate(**kw) -> MitsubishiRemoteClimate:
     """A climate entity that is "in Home Assistant" and records frames in `sent`."""
     entity = MitsubishiRemoteClimate(
-        unique_id="study", name="Study AC", transmitter="remote.blaster", **kw
+        unique_id="study", name="Study AC", transmitter="infrared.blaster", **kw
     )
     entity.hass = SimpleNamespace()  # the switches only check it for None
     entity.async_write_ha_state = lambda *a, **k: None  # type: ignore[assignment]

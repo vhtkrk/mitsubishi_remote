@@ -26,7 +26,7 @@ def check(label, cond, detail=""):
 
 def make():
     """A climate entity that records its frames in `sent` instead of sending IR."""
-    e = C.MitsubishiRemoteClimate(unique_id="ac", name="AC", transmitter="remote.tuya")
+    e = C.MitsubishiRemoteClimate(unique_id="ac", name="AC", transmitter="infrared.tuya")
     e.entity_id = "climate.ac"
     e.async_write_ha_state = lambda *a, **k: None  # type: ignore[assignment]
     e.sent = []

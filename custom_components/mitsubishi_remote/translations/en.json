@@ -11,7 +11,7 @@
         },
         "data_description": {
           "name": "The name of the AC device.",
-          "transmitter": "An infrared entity, or a LocalTuyaIR remote entity.",
+          "transmitter": "An infrared entity.",
           "install_position": "Where the indoor unit hangs on the wall. Use the position of the slide switch in the battery compartment of the original remote."
         }
       },
@@ -21,12 +21,12 @@
           "transmitter": "IR transmitter"
         },
         "data_description": {
-          "transmitter": "An infrared entity, or a LocalTuyaIR remote entity. The entities of the AC keep their IDs and history."
+          "transmitter": "An infrared entity. The entities of the AC keep their IDs and history."
         }
       }
     },
     "error": {
-      "invalid_transmitter": "Select an infrared entity or a LocalTuyaIR remote entity.",
+      "invalid_transmitter": "Select an infrared entity.",
       "transmitter_in_use": "Another AC uses this IR transmitter."
     },
     "abort": {
@@ -43,7 +43,7 @@
         },
         "data_description": {
           "install_position": "Where the indoor unit hangs on the wall. Use the position of the slide switch in the battery compartment of the original remote.",
-          "retries": "How many times the transmitter sends each frame. Tuya blasters sometimes drop one.",
+          "retries": "How many times the transmitter sends each frame. Some transmitters sometimes drop one.",
           "repeat_gap": "Seconds between the sends."
         }
       }

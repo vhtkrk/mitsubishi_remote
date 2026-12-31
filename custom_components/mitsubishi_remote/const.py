@@ -19,9 +19,6 @@ DEFAULT_MAX_TEMP = 31
 DEFAULT_INSTALL_POSITION = "center"
 INSTALL_POSITIONS = ["left", "center", "right"]
 
-# The only remote integration whose `raw:` command format the integration sends.
-LOCALTUYA_RC = "localtuya_rc"
-
 SERVICE_FORCE_SEND = "force_send"
 
 # Independent on/off features, exposed as switch entities. All three are on by

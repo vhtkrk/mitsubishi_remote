@@ -1,6 +1,6 @@
 """Climate entity that drives a Mitsubishi MSZ-FD AC through an IR transmitter.
 
-The transmitter is an infrared entity or a LocalTuyaIR remote entity.
+The transmitter is an infrared entity.
 IR_PROTOCOL.md in the repository root specifies the frame. The rules R1-R13
 that this module follows are in §4 of that document.
 """
@@ -24,8 +24,8 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_TEMPERATURE, Platform, UnitOfTemperature
-from homeassistant.core import HomeAssistant, split_entity_id
+from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -171,8 +171,8 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
     ) -> None:
         """Create the entity for one AC.
 
-        `transmitter` is the entity registry ID of an infrared entity or of a
-        LocalTuyaIR remote entity. An entity ID also works.
+        `transmitter` is the entity registry ID of an infrared entity. An
+        entity ID also works.
         """
         self._transmitter = transmitter
         self._retries = max(1, int(retries))
@@ -333,7 +333,7 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
         await self._send(frame)
 
     async def _send(self, frame: bytes) -> None:
-        """Send one frame through the transmitter, `retries` times."""
+        """Send one frame through the infrared transmitter, `retries` times."""
         # The stored registry ID follows a rename of the transmitter entity.
         entity_id = er.async_resolve_entity_id(er.async_get(self.hass), self._transmitter)
         if entity_id is None:
@@ -341,27 +341,16 @@ class MitsubishiRemoteClimate(ClimateEntity, RestoreEntity):
                 "The IR transmitter entity no longer exists. Reconfigure the integration."
             )
         timings = modulate(frame)
-        if split_entity_id(entity_id)[0] == Platform.INFRARED:
-            send = partial(
-                infrared.async_send_command,
-                self.hass,
-                entity_id,
-                MitsubishiCommand(timings),
-                context=self._context,
-            )
-        else:
-            # LocalTuyaIR's `remote.send_command` has no built-in Mitsubishi
-            # protocol, so the frame goes out as a raw timing list.
-            send = partial(
-                self.hass.services.async_call,
-                Platform.REMOTE,
-                "send_command",
-                {"entity_id": entity_id, "command": "raw:" + ",".join(map(str, timings))},
-                blocking=True,
-            )
+        send = partial(
+            infrared.async_send_command,
+            self.hass,
+            entity_id,
+            MitsubishiCommand(timings),
+            context=self._context,
+        )
 
-        # Tuya IR blasters sometimes drop a transmission, so send it again
-        # after a short gap.
+        # Some IR transmitters drop a transmission, so send it again after a
+        # short gap.
         sent = False
         last_error: HomeAssistantError | None = None
         for attempt in range(self._retries):

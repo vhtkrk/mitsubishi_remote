@@ -1,10 +1,10 @@
 """Mitsubishi MSZ-FD AC control through an IR transmitter in Home Assistant.
 
 Add the integration in Settings → Devices & services. Each config entry is one
-AC. The entry `data` holds the IR transmitter: an infrared entity or a
-LocalTuyaIR remote entity. The flow stores its entity registry ID, so the
-integration keeps working when someone renames the transmitter entity. The
-entry `options` hold the install position, the retries and the repeat gap.
+AC. The entry `data` holds the IR transmitter: an infrared entity. The flow
+stores its entity registry ID, so the integration keeps working when someone
+renames the transmitter entity. The entry `options` hold the install position,
+the retries and the repeat gap.
 
 Each entry gets one device with a climate entity and three switches (I-See,
 Clean, Plasma). The climate entity owns the frame state and the transport, so
@@ -17,8 +17,9 @@ from __future__ import annotations
 import probatio
 
 from homeassistant.const import ATTR_TEMPERATURE, Platform
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import config_validation as cv, service
+from homeassistant.core import HomeAssistant, split_entity_id
+from homeassistant.exceptions import ConfigEntryError
+from homeassistant.helpers import config_validation as cv, entity_registry as er, service
 from homeassistant.helpers.typing import ConfigType
 
 from .climate import (
@@ -70,6 +71,14 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: MitsubishiConfigEntry) -> bool:
     """Set up one AC: its climate entity and its three switches."""
+    transmitter = er.async_resolve_entity_id(
+        er.async_get(hass), entry.data[CONF_TRANSMITTER]
+    )
+    if transmitter is None or split_entity_id(transmitter)[0] != Platform.INFRARED:
+        raise ConfigEntryError(
+            "The IR transmitter must be an infrared entity. "
+            "Reconfigure the integration and select an infrared entity."
+        )
     entry.runtime_data = MitsubishiRemoteClimate(
         unique_id=entry.entry_id,
         name=entry.title,

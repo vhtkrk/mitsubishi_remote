@@ -166,8 +166,8 @@ def test_modulate() -> None:
 
 
 def make_entity(**kw) -> MitsubishiRemoteClimate:
-    """A climate entity for an AC named "t" on the transmitter remote.x."""
-    return MitsubishiRemoteClimate(unique_id="t", name="t", transmitter="remote.x", **kw)
+    """A climate entity for an AC named "t" on the transmitter infrared.x."""
+    return MitsubishiRemoteClimate(unique_id="t", name="t", transmitter="infrared.x", **kw)
 
 
 async def entity_checks() -> None:
